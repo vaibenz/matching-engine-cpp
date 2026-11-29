@@ -128,3 +128,15 @@ TEST(differential_map_book_matches_reference) {
         if (bad >= 0) break;
     }
 }
+
+// The std::map book has no sentinel or bitmap, but its own bounds checks on a price (valid at 1
+// and max_price, refused at 0 and max_price + 1) and its walk to the last level are only reached
+// when orders rest and trade at the ends of the ladder, which the default stream never does.
+TEST(differential_map_book_matches_reference_at_the_ends_of_the_ladder) {
+    for (std::uint64_t seed = 1; seed <= 100; ++seed) {
+        long bad = run_stream<MapBook>(seed, 2000, true);
+        if (bad >= 0) std::printf("  seed %llu diverged at command %ld\n", (unsigned long long)seed, bad);
+        CHECK(bad < 0);
+        if (bad >= 0) break;
+    }
+}

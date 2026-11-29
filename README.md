@@ -169,7 +169,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
 
 The flow is the Java engine's: about 55% limit orders near the touch, 25% cancels, 10% modifies, 7% IOC and 3% market, around a random walk mid price. It's generated up front, so random number generation isn't timed. Latency is measured per command with `rdtscp`. The timer itself costs about 21 ns and is **not** subtracted.
 
-`MapBook` is the textbook design (`std::map` of levels, a `std::list` per level, `std::unordered_map` from id to iterator). It passes the same differential test and exists as a baseline.
+`MapBook` is the textbook design (`std::map` of levels, a `std::list` per level, `std::unordered_map` from id to iterator). It passes the same differential test, the streams over the ends of the ladder included, and exists as a baseline.
 
 Results on a 2 vCPU cloud VM (Xeon @ 2.1 GHz, Firecracker), pinned to one core, three runs:
 
