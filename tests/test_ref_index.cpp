@@ -1,8 +1,11 @@
-// RefIndex, the paged direct map from ITCH order reference to slab index.
-// The book builder tests only feed it the sequential references a synthetic
+// RefIndex, the paged direct map from ITCH order reference to slab index,
+// and LevelSide, the sorted price levels of one side of a stock (below).
+// The book builder tests only feed RefIndex the sequential references a synthetic
 // session hands out, so these cover what a real day also does: references
 // spread over many pages, pages emptied and freed while others stay, and a
 // reference coming back to a page that was freed.
+#include <functional>
+#include <map>
 #include <random>
 #include <unordered_map>
 
@@ -77,3 +80,48 @@ TEST(ref_index_matches_unordered_map) {
         }
     }
 }
+
+// LevelSide, one side of a stock's price levels kept sorted with the best at the
+// back. A lookup scans the top eight levels and only then binary searches, so
+// both paths and the hand over between them are run here: prices are drawn from
+// a wide range around a moving touch, against std::map in the side's order.
+namespace {
+
+template <class Cmp>
+void check_level_side_against_map(bool bid, std::uint64_t seed) {
+    std::mt19937_64 rng(seed);
+    me::itch::LevelSide side(bid);
+    std::map<std::uint32_t, std::uint64_t, Cmp> ref;  // begin() is the best price
+    for (int i = 0; i < 100'000; ++i) {
+        // Mostly near the touch, sometimes far down the book, so the scan and the
+        // binary search both find and both insert.
+        const std::uint32_t price = rng() % 4 ? 1000 + static_cast<std::uint32_t>(rng() % 12)
+                                              : 900 + static_cast<std::uint32_t>(rng() % 200);
+        if (rng() % 3 == 0) {
+            side.erase(price);
+            ref.erase(price);
+        } else {
+            side.find_or_insert(price).total += 1;
+            ref[price] += 1;
+        }
+        const me::itch::PxLevel* lv = side.find(price);
+        auto it = ref.find(price);
+        CHECK_EQ(lv != nullptr, it != ref.end());
+        if (lv && it != ref.end()) CHECK_EQ(lv->total, it->second);
+        if (i % 500 == 0) {
+            CHECK_EQ(side.size(), ref.size());
+            std::size_t k = 0;
+            for (auto [p, total] : ref) {
+                CHECK_EQ(side.at(k).price, p);
+                CHECK_EQ(side.at(k).total, total);
+                ++k;
+            }
+        }
+    }
+}
+
+}  // namespace
+
+TEST(level_side_bids_match_std_map) { check_level_side_against_map<std::greater<std::uint32_t>>(true, 3); }
+
+TEST(level_side_asks_match_std_map) { check_level_side_against_map<std::less<std::uint32_t>>(false, 4); }
