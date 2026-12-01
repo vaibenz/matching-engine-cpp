@@ -6,6 +6,7 @@
 // queue order within each level.
 #include <cstdio>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -372,6 +373,42 @@ TEST(itch_differential_against_the_matching_engine) {
         CHECK(builder.stats().by_type['X'] > 1000);
         CHECK(builder.stats().by_type['C'] > 1000);
     }
+}
+
+// A locate is 16 bits and an ITCH price 32 bits with four decimals: a session the feed cannot describe
+// is refused up front. 0 stocks used to divide by zero in step(), a ladder over 42,949,672 cents wrapped
+// px() so the feed carried other prices than the engine's, and one under 100 ticks clamped the mid's
+// walk to an empty range.
+TEST(itch_synthetic_session_refuses_what_the_feed_cannot_carry) {
+    auto refused = [](int stocks, me::Price ticks) {
+        try {
+            SyntheticSession s(stocks, 1, ticks);
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    CHECK(refused(0, 8'000));
+    CHECK(refused(-1, 8'000));
+    CHECK(refused(65'536, SyntheticSession::kMinTicks));
+    CHECK(refused(1, 99));
+    CHECK(refused(1, 0));
+    CHECK(refused(1, SyntheticSession::kMaxTicks + 1));
+    CHECK_EQ(EngineToItch::px(SyntheticSession::kMaxTicks) / 100, static_cast<std::uint32_t>(SyntheticSession::kMaxTicks));
+
+    // The smallest ladder still runs, and the feed still rebuilds the engine's book.
+    SyntheticSession session(2, 5, SyntheticSession::kMinTicks);
+    BookBuilder<> builder;
+    feed(builder, session.writer());
+    bool ok = true;
+    std::string why;
+    for (int step = 0; step < 5'000 && ok; ++step) {
+        std::size_t i = session.step();
+        feed(builder, session.writer());
+        ok = same_book(session.book(i), builder, session.locate(i), 1000, &why);
+    }
+    if (!ok) std::printf("  %s\n", why.c_str());
+    CHECK(ok);
 }
 
 // on_batch is what itch_replay and mm_backtest use by default: the same

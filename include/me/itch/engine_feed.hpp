@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <memory>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -139,7 +140,20 @@ public:
 
     // Every stock gets its own engine with a price ladder of max_ticks cents, so
     // memory grows with stocks x max_ticks.
-    SyntheticSession(int stocks, std::uint64_t seed, Price max_ticks = 8'000) : rng_(seed), max_ticks_(max_ticks) {
+    //
+    // Arguments the feed cannot carry are refused. A stock locate is 16 bits and
+    // 0 is not a stock, so 1..65535 stocks (0 stocks also divided by zero in
+    // step()). An ITCH price is 32 bits with four decimals, so a tick above
+    // 42,949,672 cents wrapped in px() and the feed disagreed with the engine.
+    // Below 100 ticks the mid's walk was clamped to an empty range, which is
+    // undefined behaviour in std::clamp.
+    static constexpr Price kMinTicks = 100;
+    static constexpr Price kMaxTicks = 0xFFFF'FFFFLL / 100;
+
+    SyntheticSession(int stocks, std::uint64_t seed, Price max_ticks = 8'000)
+        : rng_(seed), max_ticks_(checked_ticks(max_ticks)) {
+        if (stocks < 1 || stocks > 0xFFFF)
+            throw std::invalid_argument("synthetic session wants 1 to 65535 stocks");
         writer_.system_event(++clock_, 'O');
         for (int s = 0; s < stocks; ++s) {
             const auto locate = static_cast<std::uint16_t>(s + 1);
@@ -204,6 +218,12 @@ public:
     }
 
 private:
+    static Price checked_ticks(Price t) {
+        if (t < kMinTicks || t > kMaxTicks)
+            throw std::invalid_argument("synthetic session max_ticks must be 100 to 42,949,672 cents");
+        return t;
+    }
+
     struct Stock {
         std::uint16_t locate;
         std::string sym;
