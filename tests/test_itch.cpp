@@ -275,6 +275,27 @@ TEST(itch_builder_skips_an_add_or_replace_for_zero_shares) {
     CHECK(b.book(1).bids.find(10'200) == nullptr);
 }
 
+// An X for zero shares cancels nothing. It used to count as a message for the
+// stock and reach the observer's on_reduce as if the book had changed, while
+// an E for zero shares was already refused. It is now skipped and counted the
+// same way, and the order keeps its shares and its place.
+TEST(itch_builder_skips_a_cancel_for_zero_shares) {
+    Writer w;
+    BookBuilder<> b;
+    w.add(1, 1, 5, 'B', 100, "X", 10'000);
+    w.add(2, 1, 6, 'B', 200, "X", 10'000);
+    feed(b, w);
+    const std::uint64_t before = b.book(1).messages;
+    w.cancel(3, 1, 5, 0);
+    feed(b, w);
+    CHECK_EQ(b.stats().zero_shares, 1u);
+    CHECK_EQ(b.stats().overfill, 0u);
+    CHECK_EQ(b.book(1).messages, before);
+    CHECK_EQ(b.order(5)->shares, 100u);
+    CHECK((b.queue(1, 'B', 10'000) == std::vector<std::uint64_t>{5, 6}));
+    CHECK_EQ(b.book(1).bids.best().total, 300u);
+}
+
 // Price 0 is what best_bid() and best_ask() return for an empty side. An ask
 // added at 0 used to become the best ask, so best_ask() said "no asks" while
 // the side held an order, and a bid at 0 behind real bids was a level nobody
