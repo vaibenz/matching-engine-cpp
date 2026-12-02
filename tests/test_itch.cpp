@@ -213,6 +213,22 @@ TEST(itch_builder_counts_feed_anomalies) {
     CHECK_EQ(b.stats().duplicate_ref, 1u);
 }
 
+// A delete used to be passed down as a cancel of UINT32_MAX shares, so a real X
+// for 4,294,967,295 shares was taken for a delete and never counted as an
+// overfill, however few shares the order had. It still removes the whole order.
+TEST(itch_builder_counts_a_cancel_of_every_32_bit_share_as_an_overfill) {
+    Writer w;
+    BookBuilder<> b;
+    w.add(1, 1, 5, 'S', 100, "X", 10'100);
+    w.add(2, 1, 6, 'S', 100, "X", 10'100);
+    w.cancel(3, 1, 5, UINT32_MAX);
+    w.remove(4, 1, 6);
+    feed(b, w);
+    CHECK_EQ(b.stats().overfill, 1u);
+    CHECK_EQ(b.live_orders(), 0u);
+    CHECK(b.book(1).asks.empty());
+}
+
 // ITCH sides are 'B' or 'S'. Anything else used to be read as an ask, so a
 // corrupt byte put a phantom order on the wrong side of the book, where it
 // could set the best ask and lock or cross it.

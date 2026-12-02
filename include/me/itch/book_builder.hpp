@@ -244,8 +244,8 @@ public:
             case 'F': add(m.timestamp(), m.locate(), m.add_ref(), m.add_side(), m.add_price(), m.add_shares()); break;
             case 'E': execute(m.timestamp(), m.ref(), m.exec_shares(), 0, false); break;
             case 'C': execute(m.timestamp(), m.ref(), m.exec_shares(), m.exec_price(), true); break;
-            case 'X': reduce(m.timestamp(), m.ref(), m.cancel_shares()); break;
-            case 'D': reduce(m.timestamp(), m.ref(), UINT32_MAX); break;
+            case 'X': reduce(m.timestamp(), m.ref(), m.cancel_shares(), false); break;
+            case 'D': reduce(m.timestamp(), m.ref(), UINT32_MAX, true); break;
             case 'U': replace(m); break;
             case 'P': {
                 StockBook& b = book(m.locate());
@@ -419,7 +419,10 @@ private:
         obs_.on_execute(ts, b, snapshot, done, px, snapshot.shares);
     }
 
-    void reduce(std::uint64_t ts, std::uint64_t ref, std::uint32_t shares) {
+    // Removes `shares` from an order, or all of it for a delete. A delete is told
+    // apart by `whole`, not by shares == UINT32_MAX: an X can carry that many
+    // shares, and against a smaller order it is an overfill like any other.
+    void reduce(std::uint64_t ts, std::uint64_t ref, std::uint32_t shares, bool whole) {
         const std::uint32_t i = ids_.find(ref);
         if (i == kNone) {
             ++stats_.unknown_ref;
@@ -427,7 +430,7 @@ private:
         }
         StockBook& b = book(orders_[i].locate);
         ++b.messages;
-        if (shares != UINT32_MAX && shares > orders_[i].shares) ++stats_.overfill;
+        if (!whole && shares > orders_[i].shares) ++stats_.overfill;
         const std::uint32_t done = take(i, shares, b);
         const BookOrder snapshot = orders_[i];
         finish(i);
@@ -457,7 +460,7 @@ private:
         }
         const std::uint16_t locate = orders_[i].locate;
         const char side = orders_[i].side;
-        reduce(m.timestamp(), m.replace_old(), UINT32_MAX);
+        reduce(m.timestamp(), m.replace_old(), UINT32_MAX, true);
         add(m.timestamp(), locate, m.replace_new(), side, m.replace_price(), m.replace_shares());
     }
 
