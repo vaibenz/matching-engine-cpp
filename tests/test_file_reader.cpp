@@ -98,6 +98,29 @@ TEST(file_reader_rejects_a_truncated_gzip_stream) {
     std::remove(gz.c_str());
 }
 
+// A gzip file whose data is damaged (here the CRC in its trailer) throws, and the
+// error says what zlib found instead of only "read error", so a corrupt download
+// is not mistaken for a disk problem.
+TEST(file_reader_names_the_damage_in_a_corrupt_gzip_file) {
+    auto bytes = session(2'000);
+    std::string gz = temp_path("badcrc.itch.gz");
+    auto compressed = gzip(bytes, gz);
+    compressed[compressed.size() - 6] ^= 0xFF;  // the trailer is CRC-32 then length, 4 bytes each
+    write_raw(gz, compressed);
+    for (int batched = 0; batched < 2; ++batched) {
+        std::string what;
+        std::uint64_t read = 0;
+        try {
+            if (batched) stream_batches(gz, [](const Message*, std::size_t) {}, &read);
+            else stream_file(gz, [](const Message&) {}, &read);
+        } catch (const std::runtime_error& e) {
+            what = e.what();
+        }
+        CHECK(what.find("incorrect data check") != std::string::npos);
+    }
+    std::remove(gz.c_str());
+}
+
 TEST(file_reader_rejects_a_partial_last_message) {
     auto bytes = session(1'000);
     bytes.resize(bytes.size() - 5);  // the last add is cut off

@@ -11,6 +11,7 @@
 
 #include <zlib.h>
 
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -29,6 +30,18 @@ struct GzClose {
     void operator()(gzFile_s* f) const { gzclose(f); }
 };
 using GzFile = std::unique_ptr<gzFile_s, GzClose>;  // closed even when a callback throws
+
+// A failed gzread on a damaged gzip file (a bad CRC or length check, an invalid
+// block) used to throw only "read error in <file>", which reads like a disk
+// problem. zlib knows what was wrong, so say it: a corrupt download is then
+// plainly a reason to fetch the file again.
+[[noreturn]] inline void throw_read_error(gzFile f, const std::string& path) {
+    int err = Z_OK;
+    const char* why = gzerror(f, &err);
+    std::string reason = err == Z_ERRNO ? std::strerror(errno) : (why ? why : "");
+    if (reason.rfind(path + ": ", 0) == 0) reason.erase(0, path.size() + 2);  // zlib starts with the path
+    throw std::runtime_error("read error in " + path + (reason.empty() ? "" : ": " + reason));
+}
 
 inline GzFile open_gz(const std::string& path) {
     GzFile f(gzopen(path.c_str(), "rb"));
@@ -65,7 +78,7 @@ inline std::uint64_t stream_batches(const std::string& path, F&& on_batch, std::
     std::uint64_t messages = 0, read = 0;
     for (;;) {
         int n = gzread(f, buf.data() + have, static_cast<unsigned>(buf.size() - have));
-        if (n < 0) throw std::runtime_error("read error in " + path);
+        if (n < 0) detail::throw_read_error(f, path);
         if (n == 0) break;
         *bytes += static_cast<std::uint64_t>(n);
         read += static_cast<std::uint64_t>(n);
@@ -96,7 +109,7 @@ inline std::uint64_t stream_file(const std::string& path, F&& on_message, std::u
     std::uint64_t messages = 0, read = 0;
     for (;;) {
         int n = gzread(f, buf.data() + have, static_cast<unsigned>(buf.size() - have));
-        if (n < 0) throw std::runtime_error("read error in " + path);
+        if (n < 0) detail::throw_read_error(f, path);
         if (n == 0) break;
         *bytes += static_cast<std::uint64_t>(n);
         read += static_cast<std::uint64_t>(n);
