@@ -1,6 +1,7 @@
 // The market making backtest's fill model, on hand written feeds where the
 // right answer can be worked out on paper: queue position, fills from behind,
-// trade throughs, latency, inventory limits and markouts.
+// trade throughs, latency, inventory limits and markouts, on both the bid and
+// the ask.
 #include <cmath>
 #include <string>
 #include <vector>
@@ -240,6 +241,61 @@ TEST(backtest_stops_adding_at_the_inventory_limit) {
     }
     CHECK_EQ(h.st().inventory, 200);
     CHECK_EQ(h.st().max_abs_inventory, 200);
+}
+
+// The limit holds on the short side too: sellers keep lifting our ask, and once
+// one more lot would take us below -max_inventory the ask is no longer quoted.
+TEST(backtest_stops_selling_at_the_short_inventory_limit) {
+    MmConfig c = config();
+    c.max_inventory = 200;
+    Harness h(c);
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'B', 100, "TEST", 100'000);
+    std::uint64_t ref = 10;
+    for (int round = 0; round < 6; ++round) {  // buyers keep lifting the ask
+        t += 1'000 * us;
+        h.w.add(t, 1, ++ref, 'S', 100, "TEST", 100'500);
+        h.run();
+        t += 1'000 * us;
+        h.w.add(t, 1, ++ref, 'S', 100, "TEST", 100'500);  // behind us
+        h.w.executed(t + 1, 1, ref - 1, 100, static_cast<std::uint64_t>(round) * 2 + 1);
+        h.w.executed(t + 2, 1, ref, 100, static_cast<std::uint64_t>(round) * 2 + 2);
+        h.run();
+    }
+    CHECK_EQ(h.st().inventory, -200);
+    CHECK_EQ(h.st().max_abs_inventory, 200);
+    CHECK_EQ(h.st().fills.size(), 2u);
+}
+
+// A sale is adverse when the price then rises: we sold 100 at 10.02 and the mid
+// moves to 10.06, so the markout is 4 cents a share against us, and the short
+// position marked at that mid shows the same $4 loss.
+TEST(backtest_markout_of_a_sale_measures_adverse_selection) {
+    Harness h(config());
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'S', 100, "TEST", 100'200);
+    h.w.add(t + 1, 1, 2, 'B', 100, "TEST", 100'000);
+    h.w.add(t + 50 * us, 1, 3, 'S', 100, "TEST", 100'200);  // behind us
+    h.run();
+    h.w.executed(t + 100 * us, 1, 1, 100, 1);
+    h.w.executed(t + 101 * us, 1, 3, 100, 2);  // we sold 100 at 10.0200
+    // the market rises: the ask moves to 10.07, the bid to 10.05
+    h.w.add(t + 200 * us, 1, 4, 'S', 100, "TEST", 100'700);
+    h.w.remove(t + 300 * us, 1, 2);
+    h.w.add(t + 301 * us, 1, 5, 'B', 100, "TEST", 100'500);
+    h.w.add(t + 2'000'000 * us, 1, 6, 'B', 100, "TEST", 100'400);  // 2 s later, to trigger the 1 s mark
+    h.run();
+    CHECK_EQ(h.st().inventory, -100);
+    CHECK_EQ(h.st().fills.size(), 1u);
+    if (!h.st().fills.empty()) {
+        const auto& f = h.st().fills[0];
+        CHECK_EQ(f.side, 'S');
+        CHECK(f.marked >= 2);
+        CHECK(std::fabs(f.markout[1] - (-0.04)) < 1e-9);  // mid 10.06 vs 10.02: lost 4 cents a share
+    }
+    const auto s = h.b.observer().summary(h.st());
+    CHECK(std::fabs(s.spread_pnl - (-4.0)) < 1e-9);  // short 100 marked 4 cents above the sale
+    CHECK(std::fabs(s.markout[1] - (-0.04)) < 1e-9);
 }
 
 // At stop_ns the strategy pulls its quotes, so nothing after the stop can fill
