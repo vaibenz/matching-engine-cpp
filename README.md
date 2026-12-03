@@ -95,7 +95,7 @@ The builder sees only the feed. After every message batch, the stock that change
 * **Latency.** Every quote, cancel and replace takes effect a configurable time after the decision, and the old quote can still be hit while it's being moved.
 * **Markouts.** For each fill, the mid price 100 ms, 1 s and 10 s later shows how much of the fill was adverse selection.
 
-The assumptions are stated, not hidden: our orders are too small to change anyone's behaviour, queues are strict price time (no hidden orders jump ahead), and the maker rebate is flat per share. `tests/test_backtest.cpp` pins the fill model on feeds where the answer can be worked out on paper (queue position, fills from behind, trade throughs, latency, the inventory limit, markouts). Planting a queue position bug or removing latency each breaks those tests.
+The assumptions are stated, not hidden: our orders are too small to change anyone's behaviour, queues are strict price time (no hidden orders jump ahead), and the maker rebate is flat per share. `tests/test_backtest.cpp` pins the fill model on feeds where the answer can be worked out on paper (queue position, fills from behind and trade throughs on both the bid and the ask, latency, the inventory limit, markouts). Planting a queue position bug or removing latency each breaks those tests.
 
 Symbols are matched exactly as Nasdaq lists them (`AAPL`, not `aapl`). A requested symbol with no order activity in the file is named on stderr instead of silently missing from the table, a symbol longer than ITCH's 8 characters is refused before the replay starts, and a run where none of the symbols traded exits with status 1.
 

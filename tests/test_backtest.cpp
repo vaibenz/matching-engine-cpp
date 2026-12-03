@@ -130,6 +130,62 @@ TEST(backtest_zero_share_execution_is_not_a_trade_through) {
     CHECK_EQ(h.b.order(2)->shares, 300u);
 }
 
+// The ask side mirrors the bid side, and every test above quotes only the bid,
+// so a slip in a sell side comparison would go unnoticed. Ask 10.05 has 300
+// shares from two orders when we join: we sell only once both are gone and the
+// aggressor reaches an order that arrived after us.
+TEST(backtest_ask_respects_queue_position) {
+    Harness h(config());
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'S', 100, "TEST", 100'500);
+    h.w.add(t + 1, 1, 2, 'S', 200, "TEST", 100'500);
+    h.w.add(t + 2, 1, 3, 'B', 100, "TEST", 100'000);       // two sided: we decide to quote
+    h.w.add(t + 100 * us, 1, 4, 'S', 100, "TEST", 100'500);  // arrives after our quote went live: behind us
+    h.run();
+    auto& ask = h.st().ask;
+    CHECK(ask.live);
+    CHECK_EQ(ask.price, 100'500u);
+    CHECK_EQ(ask.ahead, 300u);
+
+    h.w.executed(t + 200 * us, 1, 1, 100, 1);  // ahead goes 300 -> 200
+    h.w.cancel(t + 210 * us, 1, 2, 50);        // 200 -> 150
+    h.run();
+    CHECK_EQ(h.st().ask.ahead, 150u);
+    CHECK_EQ(h.st().inventory, 0);
+
+    h.w.remove(t + 220 * us, 1, 2);            // 150 -> 0: we are at the front
+    h.w.executed(t + 230 * us, 1, 4, 60, 2);   // aggressor reaches order 4, behind us: it would have hit us first
+    h.run();
+    CHECK_EQ(h.st().inventory, -60);
+    CHECK_EQ(h.st().fills.size(), 1u);
+    if (!h.st().fills.empty()) {
+        CHECK_EQ(h.st().fills[0].side, 'S');
+        CHECK_EQ(h.st().fills[0].price, 100'500u);
+    }
+    CHECK_EQ(h.st().cash, std::int64_t{60} * 100'500);  // selling brings cash in
+    CHECK_EQ(h.st().ask.remaining, 40u);
+}
+
+// A buyer who trades at an ask above ours went through our price on the way, so
+// the whole quote fills.
+TEST(backtest_ask_trade_through_fills_completely) {
+    Harness h(config());
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'S', 500, "TEST", 100'500);
+    h.w.add(t + 1, 1, 2, 'S', 300, "TEST", 100'600);
+    h.w.add(t + 2, 1, 3, 'B', 100, "TEST", 100'000);
+    h.run();
+    h.w.executed(t + 100 * us, 1, 1, 500, 1);  // the whole level goes...
+    h.w.executed(t + 101 * us, 1, 2, 10, 2);   // ...and the next one up trades: the buyer went through our price
+    h.run();
+    CHECK_EQ(h.st().inventory, -100);
+    CHECK_EQ(h.st().fills.size(), 1u);
+    if (!h.st().fills.empty()) {
+        CHECK_EQ(h.st().fills[0].side, 'S');
+        CHECK_EQ(h.st().fills[0].price, 100'500u);
+    }
+}
+
 TEST(backtest_latency_means_early_trades_miss_us) {
     MmConfig c = config();
     c.latency_ns = 500 * us;
