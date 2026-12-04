@@ -14,7 +14,6 @@
 #include <cstdlib>
 #include <exception>
 #include <limits>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -60,14 +59,7 @@ int main(int argc, char** argv) try {
         std::string v = argv[i + 1];
         std::uint64_t n = 0;
         if (k == "--symbols") {
-            std::stringstream ss(v);
-            for (std::string s; std::getline(ss, s, ',');) {
-                if (s.empty()) return usage_error("empty symbol in --symbols " + v);
-                // ITCH stock fields are 8 bytes, so a longer name can never match and
-                // used to cost a full replay for an empty report.
-                if (s.size() > 8) return usage_error("symbol " + s + " is longer than ITCH's 8 characters");
-                symbols.push_back(s);
-            }
+            if (std::string why = parse_symbols(v, symbols); !why.empty()) return usage_error(why);
         } else if (k == "--latency-us") {
             if (!parse_uint(v, 0, std::numeric_limits<std::uint64_t>::max() / 1000, n))
                 return usage_error("--latency-us wants a whole number of microseconds, not " + v);

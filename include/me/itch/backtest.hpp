@@ -51,6 +51,29 @@ struct MmConfig {
     std::uint64_t stop_ns = 57'540'000'000'000ULL;   // 15:59:00, then stop quoting
 };
 
+// Splits a --symbols list into names as the feed spells them. Spaces around a
+// name are dropped: "AAPL, MSFT" (typed with a space after the comma) used to
+// ask for " MSFT", which no stock is called, so the whole day was replayed for
+// a report with that row missing. A name that still cannot match anything is
+// refused before the replay: an empty one ("A,,B" or a trailing comma), one
+// with a space inside, or one longer than ITCH's 8 character stock field.
+// Returns "" with the names appended to out, or why the list was refused.
+inline std::string parse_symbols(const std::string& list, std::vector<std::string>& out) {
+    std::size_t start = 0;
+    for (;;) {
+        const std::size_t comma = list.find(',', start);
+        std::string s = list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        const std::size_t first = s.find_first_not_of(" \t"), last = s.find_last_not_of(" \t");
+        s = first == std::string::npos ? "" : s.substr(first, last - first + 1);
+        if (s.empty()) return "empty symbol in --symbols " + list;
+        if (s.find_first_of(" \t") != std::string::npos) return "symbol '" + s + "' has a space in it";
+        if (s.size() > 8) return "symbol " + s + " is longer than ITCH's 8 characters";
+        out.push_back(s);
+        if (comma == std::string::npos) return "";
+        start = comma + 1;
+    }
+}
+
 struct Fill {
     std::uint64_t ts;
     char side;  // 'B' we bought, 'S' we sold

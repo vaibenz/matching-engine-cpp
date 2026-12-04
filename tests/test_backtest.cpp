@@ -382,3 +382,21 @@ TEST(backtest_names_requested_symbols_that_never_traded) {
     CHECK_EQ(b.observer().states().size(), std::size_t{1});
     CHECK((b.observer().not_seen() == std::vector<std::string>{"QUIET", "aapl"}));
 }
+
+// "AAPL, MSFT" used to ask for " MSFT", which no stock is called, so the day was
+// replayed and the row was simply missing. Spaces around a name now go, and a
+// name that still cannot match a stock is refused before anything is read.
+TEST(backtest_symbol_list_drops_spaces_and_refuses_names_that_cannot_match) {
+    std::vector<std::string> got;
+    CHECK(parse_symbols("AAPL, MSFT ,\tSPY", got).empty());
+    CHECK((got == std::vector<std::string>{"AAPL", "MSFT", "SPY"}));
+    got.clear();
+    CHECK(parse_symbols("QQQ", got).empty());
+    CHECK((got == std::vector<std::string>{"QQQ"}));
+    for (const char* bad : {"", "A,,B", "A,", ",A", "A, ,B", "A B", "TOOLONGNM"}) {
+        got.clear();
+        CHECK(!parse_symbols(bad, got).empty());
+    }
+    got.clear();
+    CHECK(parse_symbols("ABCDEFGH", got).empty());  // exactly the 8 the field holds
+}
