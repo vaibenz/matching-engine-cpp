@@ -55,3 +55,24 @@ TEST(price_bitmap_searches_from_beyond_the_top) {
     bm.clear(100);
     CHECK_EQ(bm.prev_at_or_before(std::int64_t{1} << 40), 3);
 }
+
+// The mirror case at the bottom. A negative price shifted to a negative word
+// index, which as a size_t is past the end, so next_at_or_after answered kNone
+// for any price below 0 even with bits set, instead of the lowest set price
+// that "lowest set price >= p" asks for. It now searches from bit 0.
+TEST(price_bitmap_searches_from_below_the_bottom) {
+    PriceBitmap bm(100);
+    CHECK_EQ(bm.next_at_or_after(-1), PriceBitmap::kNone);
+    bm.set(70);
+    bm.set(100);
+    for (std::int64_t p : {std::int64_t{-1}, std::int64_t{-63}, std::int64_t{-64}, std::int64_t{-1} << 40,
+                           std::numeric_limits<std::int64_t>::min()}) {
+        CHECK_EQ(bm.next_at_or_after(p), 70);
+        CHECK_EQ(bm.prev_at_or_before(p), PriceBitmap::kNone);
+    }
+    bm.set(0);
+    CHECK_EQ(bm.next_at_or_after(-5), 0);
+    bm.clear(0);
+    bm.clear(70);
+    CHECK_EQ(bm.next_at_or_after(std::numeric_limits<std::int64_t>::min()), 100);
+}

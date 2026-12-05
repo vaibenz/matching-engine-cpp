@@ -35,6 +35,7 @@ public:
 
     // lowest set price >= p, or kNone
     std::int64_t next_at_or_after(std::int64_t p) const {
+        if (p < 0) p = 0;  // below the first word everything set is above p: search from bit 0
         auto w = static_cast<std::size_t>(p >> 6);
         if (w >= words_.size()) return kNone;
         if (std::uint64_t bits = words_[w] & (~0ULL << (p & 63))) return static_cast<std::int64_t>((w << 6) + std::countr_zero(bits));
