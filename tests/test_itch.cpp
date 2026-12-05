@@ -448,6 +448,33 @@ TEST(itch_synthetic_session_refuses_what_the_feed_cannot_carry) {
     CHECK(ok);
 }
 
+// itch_replay --synthetic: a session of N messages is about N messages, all stamped within the trading
+// day. It used to be paced for 10 hours and to run 10,000 commands between checks of the count, so
+// 5,000 messages came out as 11,133 stamped up to 29.8 hours after midnight, and every session ran
+// past the 16:00 close.
+TEST(itch_synthetic_day_writes_about_what_was_asked_within_the_trading_day) {
+    constexpr std::uint64_t kOpen = 34'200'000'000'000ULL, kClose = 57'600'000'000'000ULL;
+    for (std::uint64_t want : {5'000ULL, 60'000ULL}) {
+        SyntheticSession session(10, 7);
+        std::vector<std::uint8_t> bytes;
+        const std::uint64_t n = write_synthetic_day(session, want, [&](const std::uint8_t* p, std::size_t k) {
+            bytes.insert(bytes.end(), p, p + k);
+        });
+        const auto msgs = parse_all(bytes);
+        CHECK_EQ(n, msgs.size());
+        CHECK(n >= want);
+        CHECK(n <= want + want / 100);
+        std::uint64_t first = UINT64_MAX, last = 0;
+        for (const Message& m : msgs) {
+            first = std::min(first, m.timestamp());
+            last = std::max(last, m.timestamp());
+        }
+        CHECK(first > kOpen);
+        CHECK(last < kClose);
+        CHECK(last > kClose - 2 * 3'600'000'000'000ULL);  // and it does fill the day
+    }
+}
+
 // on_batch is what itch_replay and mm_backtest use by default: the same
 // messages as on(), but with the index slot and the order for messages further
 // ahead prefetched while the current one is applied. A prefetch may only ever

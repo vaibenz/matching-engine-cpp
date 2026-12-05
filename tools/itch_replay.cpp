@@ -40,23 +40,11 @@ std::string money(std::uint64_t price) {  // four implied decimals
 
 int synthetic(std::uint64_t target, const std::string& out) {
     SyntheticSession session(1000, 7);
-    session.set_mean_gap_ns(36'000'000'000'000ULL / std::max<std::uint64_t>(target, 1));  // about 6 hours of trading
     std::ofstream f(out, std::ios::binary);
     if (!f) throw std::runtime_error("cannot write " + out);
-    std::uint64_t written = 0;
-    auto flush = [&] {
-        auto& b = session.writer().buffer();
-        std::uint64_t n = 0;
-        Framer::each(b.data(), b.size(), [&](const Message&) { ++n; });
-        written += n;
-        f.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
-        session.writer().clear();
-    };
-    flush();
-    while (written < target) {
-        for (int i = 0; i < 10'000; ++i) session.step();
-        flush();
-    }
+    const std::uint64_t written = write_synthetic_day(session, target, [&](const std::uint8_t* p, std::size_t n) {
+        f.write(reinterpret_cast<const char*>(p), static_cast<std::streamsize>(n));
+    });
     f.close();
     if (!f) throw std::runtime_error("write error in " + out);  // a full disk must not look like success
     std::printf("wrote %llu messages to %s\n", static_cast<unsigned long long>(written), out.c_str());

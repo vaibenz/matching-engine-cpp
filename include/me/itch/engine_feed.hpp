@@ -264,4 +264,36 @@ private:
     OrderId next_id_ = 0;
 };
 
+// Runs a session until at least `messages` messages have been written, handing
+// the feed to write(const std::uint8_t*, std::size_t) in pieces. Returns how
+// many messages were written. The commands are spread over about six hours
+// from the 09:30 open, so the day ends before the 16:00 close.
+//
+// It used to be paced for 10 hours at the measured one message per command,
+// and it ran a fixed 10,000 commands between checks. So even 2 million
+// messages ended near 18:30, after the backtest stops quoting at 15:59, and a
+// small request ran far past its count: 5,000 messages wrote 11,133 and
+// stamped them up to 29.8 hours after midnight, which no ITCH timestamp can be.
+template <class Write>
+std::uint64_t write_synthetic_day(SyntheticSession& session, std::uint64_t messages, Write&& write) {
+    constexpr std::uint64_t kDayNs = 6 * 3'600'000'000'000ULL;
+    std::uint64_t written = 0;
+    auto flush = [&] {
+        auto& b = session.writer().buffer();
+        Framer::each(b.data(), b.size(), [&](const Message&) { ++written; });
+        write(b.data(), b.size());
+        session.writer().clear();
+    };
+    flush();  // the opening system event and the stock directory
+    if (written < messages) session.set_mean_gap_ns(kDayNs / (messages - written));
+    while (written < messages) {
+        // A command writes about one message, sometimes a few, so running half of what is missing at a
+        // time ends within a few messages of the count.
+        const std::uint64_t steps = std::clamp<std::uint64_t>((messages - written) / 2, 1, 10'000);
+        for (std::uint64_t i = 0; i < steps; ++i) session.step();
+        flush();
+    }
+    return written;
+}
+
 }  // namespace me::itch
