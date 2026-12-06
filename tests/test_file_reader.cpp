@@ -121,6 +121,50 @@ TEST(file_reader_names_the_damage_in_a_corrupt_gzip_file) {
     std::remove(gz.c_str());
 }
 
+// gzip files may hold several members back to back (pigz and cat of two .gz files
+// write them), and every member is read. Bytes after the last member that do not
+// start another one (junk appended, or a second member whose header was damaged)
+// used to be skipped by gzread without a word, so the day silently ended early.
+TEST(file_reader_reads_every_gzip_member_and_rejects_what_follows_the_last) {
+    const std::uint64_t n = 3'000;
+    auto first = session(n), second = session(n);
+    std::string a = temp_path("m1.itch.gz"), b = temp_path("m2.itch.gz"), joined = temp_path("joined.itch.gz");
+    auto both = gzip(first, a);
+    auto tail = gzip(second, b);
+    both.insert(both.end(), tail.begin(), tail.end());
+    write_raw(joined, both);
+    Read r = read_both_ways(joined);
+    CHECK(!r.threw);
+    CHECK_EQ(r.messages, 2 * (n + 1));
+    CHECK_EQ(r.batched, 2 * (n + 1));
+
+    const std::string junk = "not gzip: the rest of the day is missing";
+    for (int damaged_header = 0; damaged_header < 2; ++damaged_header) {
+        auto bad = gzip(first, a);
+        if (damaged_header) {
+            auto broken = tail;
+            broken[1] = 0x00;  // the second member's magic number is damaged
+            bad.insert(bad.end(), broken.begin(), broken.end());
+        } else {
+            bad.insert(bad.end(), junk.begin(), junk.end());
+        }
+        write_raw(joined, bad);
+        std::uint64_t delivered = 0, read = 0;
+        std::string what;
+        try {
+            stream_file(joined, [&](const Message&) { ++delivered; }, &read);
+        } catch (const std::runtime_error& e) {
+            what = e.what();
+        }
+        CHECK(what.find("not gzip data") != std::string::npos);
+        CHECK_EQ(delivered, n + 1);  // everything before the bad bytes was still handed on
+        CHECK(read_both_ways(joined).threw);
+    }
+    std::remove(a.c_str());
+    std::remove(b.c_str());
+    std::remove(joined.c_str());
+}
+
 TEST(file_reader_rejects_a_partial_last_message) {
     auto bytes = session(1'000);
     bytes.resize(bytes.size() - 5);  // the last add is cut off
