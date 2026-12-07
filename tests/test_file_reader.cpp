@@ -1,6 +1,8 @@
 // The ITCH file reader on real files: raw and gzip, messages split across the
 // 16 MB read chunks, and truncated input, which must be an error rather than a
 // silently shorter day.
+#include <fcntl.h>
+#include <unistd.h>
 #include <zlib.h>
 
 #include <cstdio>
@@ -216,4 +218,38 @@ TEST(file_reader_delivers_the_messages_before_a_corrupt_one) {
     CHECK_EQ(one, n + 1);
     CHECK_EQ(batched, n + 1);
     std::remove(raw.c_str());
+}
+
+namespace {
+
+// The lowest file descriptor not in use: the one the next open would get.
+int next_free_fd() {
+    const int fd = ::open("/dev/null", O_RDONLY);
+    ::close(fd);
+    return fd;
+}
+
+}  // namespace
+
+// A path that opens but cannot be read (a directory: fopen succeeds on Linux and the
+// first fread fails with EISDIR) is an error that names the reason, and the file is
+// closed again. The first read happens in the reader's constructor, and when it threw
+// the file was left open, since no destructor runs for a constructor that did not
+// finish: every failed attempt used up a descriptor.
+TEST(file_reader_reports_a_path_it_cannot_read_and_closes_it) {
+    const std::string dir = std::string(P_tmpdir);
+    const int free_before = next_free_fd();
+    for (int batched = 0; batched < 2; ++batched) {
+        std::string what;
+        std::uint64_t read = 0;
+        try {
+            if (batched) stream_batches(dir, [](const Message*, std::size_t) {}, &read);
+            else stream_file(dir, [](const Message&) {}, &read);
+        } catch (const std::runtime_error& e) {
+            what = e.what();
+        }
+        CHECK(what.find("read error in " + dir) != std::string::npos);
+        CHECK_EQ(read, 0u);
+        CHECK_EQ(next_free_fd(), free_before);
+    }
 }

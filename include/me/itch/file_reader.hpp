@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -35,18 +36,17 @@ namespace detail {
 // is not another member is an error, like a truncation.
 class Input {
 public:
+    // The file is owned by f_ from the moment it opens, so it is closed on every way out of the
+    // constructor: a first read that fails (a directory opens, then fread fails with EISDIR) used to
+    // throw past an explicit fclose and leave the descriptor open, since no destructor runs then.
     explicit Input(const std::string& path) : path_(path), f_(std::fopen(path.c_str(), "rb")), in_(1 << 20) {
         if (!f_) throw std::runtime_error("cannot open " + path);
         refill();
         gzip_ = z_.avail_in >= 2 && in_[0] == 0x1f && in_[1] == 0x8b;
-        if (gzip_ && inflateInit2(&z_, 15 + 16) != Z_OK) {
-            std::fclose(f_);
-            throw std::runtime_error("cannot start zlib for " + path);
-        }
+        if (gzip_ && inflateInit2(&z_, 15 + 16) != Z_OK) throw std::runtime_error("cannot start zlib for " + path);
     }
     ~Input() {
         if (gzip_) inflateEnd(&z_);
-        std::fclose(f_);
     }
     Input(const Input&) = delete;
     Input& operator=(const Input&) = delete;
@@ -61,8 +61,8 @@ public:
             z_.next_in += buffered;
             z_.avail_in -= static_cast<uInt>(buffered);
             std::size_t got = buffered;
-            if (got < n) got += std::fread(out + got, 1, n - got, f_);
-            if (std::ferror(f_)) throw std::runtime_error("read error in " + path_ + ": " + std::strerror(errno));
+            if (got < n) got += std::fread(out + got, 1, n - got, f_.get());
+            if (std::ferror(f_.get())) throw std::runtime_error("read error in " + path_ + ": " + std::strerror(errno));
             return got;
         }
         z_.next_out = out;
@@ -93,15 +93,19 @@ public:
 
 private:
     std::size_t refill() {
-        const std::size_t got = std::fread(in_.data(), 1, in_.size(), f_);
-        if (std::ferror(f_)) throw std::runtime_error("read error in " + path_ + ": " + std::strerror(errno));
+        const std::size_t got = std::fread(in_.data(), 1, in_.size(), f_.get());
+        if (std::ferror(f_.get())) throw std::runtime_error("read error in " + path_ + ": " + std::strerror(errno));
         z_.next_in = in_.data();
         z_.avail_in = static_cast<uInt>(got);
         return got;
     }
 
+    struct Close {
+        void operator()(std::FILE* f) const { std::fclose(f); }
+    };
+
     std::string path_;
-    std::FILE* f_;
+    std::unique_ptr<std::FILE, Close> f_;
     std::vector<std::uint8_t> in_;
     z_stream z_{};
     bool gzip_ = false, in_member_ = true, truncated_ = false, trailing_ = false;
