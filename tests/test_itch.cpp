@@ -199,6 +199,29 @@ TEST(itch_builder_applies_partial_cancel_execute_replace_delete) {
     CHECK_EQ(b.live_orders(), 2u);
 }
 
+// The traded shares and notional behind itch_replay's "shares traded" and VWAP
+// columns. A C reports its own execution price, which need not be the order's
+// display price, and it is that price that traded. An overfill trades only the
+// shares that were resting. The differential test cannot see either: the
+// engine's C always carries the maker's price and it never overfills.
+TEST(itch_builder_counts_traded_shares_at_the_execution_price) {
+    Writer w;
+    BookBuilder<> b;
+    w.add(1, 1, 1, 'B', 300, "X", 100'000);
+    w.add(2, 1, 2, 'S', 200, "X", 100'500);
+    w.executed(3, 1, 1, 100, 1);                       // 100 at the order's price, 10.0000
+    w.executed_with_price(4, 1, 2, 50, 2, 100'400);    // 50 at 10.0400, not the 10.0500 displayed
+    w.executed(5, 1, 2, 500, 3);                       // 500 reported, only 150 were left
+    feed(b, w);
+    const StockBook& s = b.book(1);
+    CHECK_EQ(b.stats().overfill, 1u);
+    CHECK_EQ(s.executed_shares, 300u);
+    CHECK_EQ(s.executed_notional, 100u * 100'000 + 50u * 100'400 + 150u * 100'500);
+    CHECK_EQ(s.executed_notional / s.executed_shares, 100'316u);  // the VWAP itch_replay prints: 10.0316
+    CHECK(s.asks.empty());
+    CHECK_EQ(s.bids.best().total, 200u);
+}
+
 TEST(itch_builder_counts_feed_anomalies) {
     Writer w;
     BookBuilder<> b;
