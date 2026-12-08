@@ -29,7 +29,8 @@ jobs:
         if: matrix.build == 'Release'
         run: |
           ./build/itch_replay --synthetic 2000000 synth.itch
-          ./build/itch_replay synth.itch --top 3
+          ./build/itch_replay synth.itch --top 3 --strict
+          ./build/itch_replay synth.itch --top 3 --strict --no-prefetch
           ./build/mm_backtest synth.itch --symbols SYM0,SYM1
 
   sanitizers:

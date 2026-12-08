@@ -1,7 +1,7 @@
 // Replays a Nasdaq TotalView-ITCH 5.0 day file and rebuilds every stock's
 // book, order by order.
 //
-//   itch_replay <file>[.gz] [--top N] [--parse-only]
+//   itch_replay <file>[.gz] [--top N] [--parse-only] [--strict]
 //   itch_replay --synthetic <messages> <out file>   write a synthetic session
 //
 // Nasdaq publishes sample days at https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/
@@ -52,7 +52,7 @@ int synthetic(std::uint64_t target, const std::string& out) {
 }
 
 const char* kUsage =
-    "usage: itch_replay <file>[.gz] [--top N] [--parse-only] [--no-prefetch]\n"
+    "usage: itch_replay <file>[.gz] [--top N] [--parse-only] [--no-prefetch] [--strict]\n"
     "       itch_replay --synthetic <messages> <out file>\n";
 
 // A whole number in [lo, hi], nothing else: std::stoi threw out of main on "--top x",
@@ -86,7 +86,7 @@ int main(int argc, char** argv) try {
     }
     std::string path = argv[1];
     int top = 10;
-    bool parse_only = false, no_prefetch = false;
+    bool parse_only = false, no_prefetch = false, strict = false;
     for (int i = 2; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--top") {
@@ -99,10 +99,15 @@ int main(int argc, char** argv) try {
             parse_only = true;
         } else if (a == "--no-prefetch") {
             no_prefetch = true;
+        } else if (a == "--strict") {
+            strict = true;
         } else {
             return usage_error("unknown option " + a);
         }
     }
+
+    // --parse-only builds no books, so there would be nothing for --strict to check.
+    if (strict && parse_only) return usage_error("--strict checks the rebuilt books, which --parse-only skips");
 
     std::uint64_t bytes = 0;
     if (parse_only) {
@@ -155,6 +160,16 @@ int main(int argc, char** argv) try {
                     static_cast<unsigned long long>(b.messages), static_cast<unsigned long long>(b.executed_shares),
                     money(vwap).c_str(), money(b.best_bid()).c_str(), money(b.best_ask()).c_str(),
                     b.bids.size() + b.asks.size());
+    }
+    // A clean day has none of these, so with --strict any of them fails the run. Without it the
+    // counts were only printed and the exit status was 0 either way, so a script or CI job that
+    // replays a file could not tell a builder that lost track of orders from a good replay.
+    const std::uint64_t anomalies =
+        st.unknown_ref + st.overfill + st.duplicate_ref + st.bad_side + st.zero_shares + st.zero_price;
+    if (strict && (anomalies > 0 || crossed > 0)) {
+        std::fprintf(stderr, "itch_replay: --strict: %llu feed anomalies and %zu locked or crossed books\n",
+                     static_cast<unsigned long long>(anomalies), crossed);
+        return 1;
     }
     return 0;
 } catch (const std::exception& e) {

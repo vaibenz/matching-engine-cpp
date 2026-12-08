@@ -20,6 +20,8 @@ curl -O "https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/01302019.NASDAQ_ITCH50.gz"   
 
 ITCH never sends a book. It sends events: an order was added, part of it executed, part of it cancelled, it was deleted, it was replaced by a new order. Rebuilding the book means applying every event, for every stock at once, in order, which means tracking every live order on the exchange.
 
+The replay prints how many feed anomalies it met (unknown references, overfills, duplicate adds and the like) and how many books end locked or crossed. A clean day has none, so `--strict` turns any of them into exit status 1; CI replays a synthetic day that way, through both the prefetching and the plain path.
+
 ```
 BookBuilder
  ├── RefIndex        order reference -> slot: pages of 64K entries, allocated and freed as orders come and go
