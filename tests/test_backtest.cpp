@@ -2,6 +2,7 @@
 // right answer can be worked out on paper: queue position, fills from behind,
 // trade throughs, latency, inventory limits and markouts, on both the bid and
 // the ask.
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -9,6 +10,7 @@
 #include "check.hpp"
 #include "me/itch/backtest.hpp"
 #include "me/itch/book_builder.hpp"
+#include "me/itch/engine_feed.hpp"
 #include "me/itch/writer.hpp"
 
 using namespace me::itch;
@@ -399,4 +401,65 @@ TEST(backtest_symbol_list_drops_spaces_and_refuses_names_that_cannot_match) {
     }
     got.clear();
     CHECK(parse_symbols("ABCDEFGH", got).empty());  // exactly the 8 the field holds
+}
+
+// The hand written feeds above pin one rule each. This runs the strategy over a
+// whole synthetic day for 20 stocks, at a small and a large latency and with a
+// tight inventory limit, and checks what must hold whatever the flow does: the
+// inventory stays within the limit on both sides, no quote is ever filled for
+// more than one lot (a sweep or a fill from behind is capped at what is left),
+// the inventory and cash are exactly the sum of the fills, and replaying the day
+// through on_batch, the prefetching path mm_backtest uses, gives the same fills
+// as applying one message at a time.
+TEST(backtest_synthetic_day_keeps_inventory_and_cash_consistent_with_its_fills) {
+    me::itch::SyntheticSession session(20, 5);
+    std::vector<std::uint8_t> bytes;
+    write_synthetic_day(session, 200'000, [&](const std::uint8_t* p, std::size_t k) { bytes.insert(bytes.end(), p, p + k); });
+    std::vector<Message> msgs;
+    Framer::each(bytes.data(), bytes.size(), [&](const Message& m) { msgs.push_back(m); });
+
+    std::vector<std::string> symbols;
+    for (int s = 0; s < 20; ++s) symbols.push_back("SYM" + std::to_string(s));
+
+    std::uint64_t total_fills = 0;
+    for (std::uint64_t latency : {std::uint64_t{0}, 50 * us, 20'000 * us}) {
+        MmConfig cfg = config();
+        cfg.max_inventory = 300;
+        cfg.latency_ns = latency;
+        BookBuilder<MarketMaker> one(MarketMaker(cfg, symbols));
+        for (const Message& m : msgs) one.on(m);
+        BookBuilder<MarketMaker> batched(MarketMaker(cfg, symbols));
+        for (std::size_t i = 0; i < msgs.size(); i += 777) batched.on_batch(msgs.data() + i, std::min<std::size_t>(777, msgs.size() - i));
+
+        const auto& states = one.observer().states();
+        const auto& other = batched.observer().states();
+        CHECK_EQ(states.size(), other.size());
+        for (std::size_t k = 0; k < states.size() && k < other.size(); ++k) {
+            const MarketMaker::State& s = states[k];
+            std::int64_t inventory = 0, cash = 0, peak = 0;
+            bool lots_ok = true;
+            for (const Fill& f : s.fills) {
+                lots_ok = lots_ok && f.shares > 0 && f.shares <= cfg.lot;
+                const std::int64_t signed_shares = f.side == 'B' ? f.shares : -static_cast<std::int64_t>(f.shares);
+                inventory += signed_shares;
+                cash -= signed_shares * static_cast<std::int64_t>(f.price);
+                peak = std::max<std::int64_t>(peak, inventory < 0 ? -inventory : inventory);
+            }
+            CHECK(lots_ok);
+            CHECK_EQ(s.inventory, inventory);
+            CHECK_EQ(s.cash, cash);
+            CHECK_EQ(s.max_abs_inventory, peak);
+            CHECK(peak <= cfg.max_inventory);
+
+            const MarketMaker::State& b = other[k];
+            bool same = b.symbol == s.symbol && b.fills.size() == s.fills.size() && b.cash == s.cash &&
+                        b.inventory == s.inventory && b.quote_updates == s.quote_updates;
+            for (std::size_t i = 0; same && i < s.fills.size(); ++i)
+                same = b.fills[i].ts == s.fills[i].ts && b.fills[i].side == s.fills[i].side &&
+                       b.fills[i].price == s.fills[i].price && b.fills[i].shares == s.fills[i].shares;
+            CHECK(same);
+            total_fills += s.fills.size();
+        }
+    }
+    CHECK(total_fills > 100);  // the day must actually trade against the quotes, or none of this says anything
 }
