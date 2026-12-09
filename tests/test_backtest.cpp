@@ -403,6 +403,23 @@ TEST(backtest_symbol_list_drops_spaces_and_refuses_names_that_cannot_match) {
     CHECK(parse_symbols("ABCDEFGH", got).empty());  // exactly the 8 the field holds
 }
 
+// Nasdaq lists stocks in upper case, so "--symbols aapl,Msft" used to replay the
+// whole day and report nothing but "no order activity" for both.
+TEST(backtest_symbol_list_reads_lower_case_names_as_the_feed_spells_them) {
+    std::vector<std::string> got;
+    CHECK(parse_symbols("aapl, Msft,BRK.b", got).empty());
+    CHECK((got == std::vector<std::string>{"AAPL", "MSFT", "BRK.B"}));
+
+    Writer w;
+    BookBuilder<MarketMaker> b(MarketMaker(config(), got));
+    w.stock_directory(1, 1, "AAPL");
+    w.add(kOpen, 1, 1, 'B', 100, "AAPL", 100'000);
+    Framer::each(w.buffer().data(), w.buffer().size(), [&](const Message& m) { b.on(m); });
+    const auto& states = b.observer().states();
+    CHECK(states.size() == 1 && states[0].symbol == "AAPL");
+    CHECK((b.observer().not_seen() == std::vector<std::string>{"BRK.B", "MSFT"}));
+}
+
 // The hand written feeds above pin one rule each. This runs the strategy over a
 // whole synthetic day for 20 stocks, at a small and a large latency and with a
 // tight inventory limit, and checks what must hold whatever the flow does: the

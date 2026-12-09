@@ -57,6 +57,8 @@ struct MmConfig {
 // a report with that row missing. A name that still cannot match anything is
 // refused before the replay: an empty one ("A,,B" or a trailing comma), one
 // with a space inside, or one longer than ITCH's 8 character stock field.
+// Nasdaq lists every stock in upper case, so "aapl" is read as AAPL rather
+// than replaying the whole day for a report with no row for it.
 // Returns "" with the names appended to out, or why the list was refused.
 inline std::string parse_symbols(const std::string& list, std::vector<std::string>& out) {
     std::size_t start = 0;
@@ -68,6 +70,8 @@ inline std::string parse_symbols(const std::string& list, std::vector<std::strin
         if (s.empty()) return "empty symbol in --symbols " + list;
         if (s.find_first_of(" \t") != std::string::npos) return "symbol '" + s + "' has a space in it";
         if (s.size() > 8) return "symbol " + s + " is longer than ITCH's 8 characters";
+        for (char& c : s)
+            if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
         out.push_back(s);
         if (comma == std::string::npos) return "";
         start = comma + 1;
@@ -170,7 +174,8 @@ public:
     const std::vector<State>& states() const { return states_; }
 
     // Requested symbols that never had order activity in the feed (a typo, a
-    // lower case name, or a stock that did not trade that day), sorted. Their
+    // lower case name passed in directly rather than through parse_symbols, or
+    // a stock that did not trade that day), sorted. Their
     // rows are simply missing from states(), so the caller should say so.
     std::vector<std::string> not_seen() const {
         std::vector<std::string> out;
