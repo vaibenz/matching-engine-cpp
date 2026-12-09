@@ -6,6 +6,7 @@
 // Every stock's book is rebuilt (the builder needs every message anyway), and
 // the strategy quotes the listed symbols. See include/me/itch/backtest.hpp for
 // the fill model and its assumptions.
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -53,9 +54,14 @@ int main(int argc, char** argv) try {
     }
     MmConfig cfg;
     std::vector<std::string> symbols;
+    std::vector<std::string> given;
     for (int i = 2; i < argc; i += 2) {
         std::string k = argv[i];
         if (i + 1 >= argc) return usage_error(k + " needs a value");
+        // A repeated option used to be taken twice: the last --latency-us or --lot won without a word, while a
+        // second --symbols added to the first. Neither is what a command edited from shell history means.
+        if (std::find(given.begin(), given.end(), k) != given.end()) return usage_error(k + " is given twice");
+        given.push_back(k);
         std::string v = argv[i + 1];
         std::uint64_t n = 0;
         if (k == "--symbols") {

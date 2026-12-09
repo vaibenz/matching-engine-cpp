@@ -87,9 +87,13 @@ int main(int argc, char** argv) try {
     std::string path = argv[1];
     int top = 10;
     bool parse_only = false, no_prefetch = false, strict = false;
+    bool top_given = false;
     for (int i = 2; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--top") {
+            // "--top 5 ... --top 20" used to keep the last value without a word: refuse it like an unknown option.
+            if (top_given) return usage_error("--top is given twice");
+            top_given = true;
             std::uint64_t n = 0;
             if (i + 1 >= argc) return usage_error("--top needs a value");
             if (!parse_uint(argv[++i], 0, 1'000'000, n))
