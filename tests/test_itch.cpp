@@ -104,6 +104,37 @@ TEST(itch_round_trips_every_message_type_we_write) {
     CHECK_EQ(msgs[7].replace_shares(), 400u);
     CHECK_EQ(msgs[7].replace_price(), 1'236'000u);
     CHECK_EQ(msgs[9].trade_shares(), 77u);
+
+    // Every field each message carries, not only the ones above. The differential test catches a writer
+    // slip only where the builder reads the field and the engine's book disagrees, so a P's side, price
+    // and stock (only an observer sees them), the system event code, the C printable flag, the F
+    // attribution and the match numbers had nothing checking them at all.
+    const char types[] = {'S', 'R', 'A', 'F', 'E', 'C', 'X', 'U', 'D', 'P'};
+    for (std::size_t i = 0; i < msgs.size(); ++i) {
+        CHECK(msgs[i].type() == types[i]);
+        CHECK_EQ(msgs[i].len, kLength[static_cast<std::uint8_t>(types[i])]);
+        CHECK_EQ(msgs[i].locate(), i == 0 ? 0 : 7);
+        CHECK_EQ(msgs[i].timestamp(), i + 1);
+    }
+    CHECK(msgs[0].event_code() == 'O');
+    CHECK(msgs[2].add_stock() == "AAPL    ");
+    CHECK_EQ(msgs[3].add_ref(), 1002u);
+    CHECK(msgs[3].add_side() == 'S');
+    CHECK_EQ(msgs[3].add_shares(), 200u);
+    CHECK(msgs[3].add_stock() == "AAPL    ");
+    CHECK_EQ(msgs[3].add_price(), 1'235'000u);
+    CHECK(std::string(reinterpret_cast<const char*>(msgs[3].p + 36), 4) == "MPID");
+    CHECK_EQ(msgs[4].ref(), 1001u);
+    CHECK_EQ(msgs[5].ref(), 1002u);
+    CHECK_EQ(msgs[5].exec_shares(), 50u);
+    CHECK_EQ(msgs[5].match_number(), 10u);
+    CHECK(msgs[5].printable() == 'Y');
+    CHECK_EQ(msgs[6].ref(), 1001u);
+    CHECK_EQ(msgs[8].ref(), 1001u);
+    CHECK(msgs[9].add_side() == 'S');
+    CHECK(msgs[9].add_stock() == "AAPL    ");
+    CHECK_EQ(msgs[9].trade_price(), 1'234'700u);
+    CHECK_EQ(be64(msgs[9].p + 36), 11u);  // match number
 }
 
 TEST(itch_framer_handles_any_split) {
