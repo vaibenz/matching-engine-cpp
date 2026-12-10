@@ -219,7 +219,7 @@ struct BuilderStats {
     std::uint64_t overfill = 0;         // executed or cancelled more than was resting
     std::uint64_t duplicate_ref = 0;    // add or replace to a reference that is already live
     std::uint64_t bad_side = 0;         // add whose side byte is neither 'B' nor 'S'
-    std::uint64_t zero_shares = 0;      // add, replace, execution or cancel for no shares
+    std::uint64_t zero_shares = 0;      // add, replace, execution, cancel or hidden trade for no shares
     std::uint64_t zero_price = 0;       // add or replace at a price of 0
     std::uint64_t peak_orders = 0;
 };
@@ -248,6 +248,10 @@ public:
             case 'D': reduce(m.timestamp(), m.ref(), UINT32_MAX, true); break;
             case 'U': replace(m); break;
             case 'P': {
+                if (m.trade_shares() == 0) {  // nothing traded: skipped and counted like an E, C or X for no shares
+                    ++stats_.zero_shares;
+                    break;
+                }
                 StockBook& b = book(m.locate());
                 ++b.messages;
                 obs_.on_hidden_trade(m.timestamp(), b, m.add_side(), m.trade_shares(), m.trade_price());

@@ -350,6 +350,51 @@ TEST(itch_builder_skips_a_cancel_for_zero_shares) {
     CHECK_EQ(b.book(1).bids.best().total, 300u);
 }
 
+// A P is a trade against a hidden order: it reaches the observer with its side,
+// shares and price, counts as a message for the stock, and leaves the visible
+// book, its live orders and its traded shares alone. A P for zero shares traded
+// nothing, yet it used to reach on_hidden_trade as a trade and count as a
+// message for the stock, while an E, C or X for zero shares was already
+// skipped. It is now skipped and counted the same way.
+TEST(itch_builder_passes_a_hidden_trade_on_and_skips_one_for_zero_shares) {
+    struct Hidden {
+        std::vector<std::string>* log;
+        void before(std::uint64_t, const StockBook&) {}
+        void on_add(std::uint64_t, const StockBook&, const BookOrder&) {}
+        void on_execute(std::uint64_t, const StockBook&, const BookOrder&, std::uint32_t, std::uint32_t,
+                        std::uint32_t) {}
+        void on_reduce(std::uint64_t, const StockBook&, const BookOrder&, std::uint32_t, std::uint32_t) {}
+        void on_hidden_trade(std::uint64_t ts, const StockBook& b, char side, std::uint32_t shares,
+                             std::uint32_t price) {
+            log->push_back(std::to_string(ts) + " " + b.name() + " " + side + " " + std::to_string(shares) + "@" +
+                           std::to_string(price));
+        }
+    };
+    std::vector<std::string> log;
+    Writer w;
+    BookBuilder<Hidden> b(Hidden{&log});
+    w.stock_directory(1, 1, "X");
+    w.add(2, 1, 5, 'B', 100, "X", 10'000);
+    w.add(3, 1, 6, 'S', 200, "X", 10'100);
+    w.hidden_trade(4, 1, 'S', 300, "X", 10'050, 1);
+    Framer::each(w.buffer().data(), w.buffer().size(), [&](const Message& m) { b.on(m); });
+    w.clear();
+    const StockBook& s = b.book(1);
+    CHECK((log == std::vector<std::string>{"4 X S 300@10050"}));
+    CHECK_EQ(s.messages, 3u);
+    CHECK_EQ(s.executed_shares, 0u);
+    CHECK_EQ(b.live_orders(), 2u);
+    CHECK_EQ(s.bids.best().total, 100u);
+    CHECK_EQ(s.asks.best().total, 200u);
+
+    w.hidden_trade(5, 1, 'B', 0, "X", 10'050, 2);
+    Framer::each(w.buffer().data(), w.buffer().size(), [&](const Message& m) { b.on(m); });
+    CHECK_EQ(log.size(), 1u);
+    CHECK_EQ(b.stats().zero_shares, 1u);
+    CHECK_EQ(s.messages, 3u);
+    CHECK_EQ(b.stats().by_type['P'], 2u);
+}
+
 // Price 0 is what best_bid() and best_ask() return for an empty side. An ask
 // added at 0 used to become the best ask, so best_ask() said "no asks" while
 // the side held an order, and a bid at 0 behind real bids was a level nobody
