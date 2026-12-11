@@ -10,6 +10,13 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 option(ME_SANITIZE "build tests with address and undefined behaviour sanitizers" OFF)
+# ThreadSanitizer cannot be combined with ASan, so it is a build of its own. The SPSC ring's
+# memory ordering is what it checks: x86 orders stores so strongly that a relaxed store where a
+# release is needed still passes every plain test there.
+option(ME_TSAN "build tests with ThreadSanitizer" OFF)
+if(ME_SANITIZE AND ME_TSAN)
+  message(FATAL_ERROR "ME_SANITIZE and ME_TSAN cannot be used in the same build")
+endif()
 
 add_library(me INTERFACE)
 target_include_directories(me INTERFACE include)
@@ -25,6 +32,10 @@ target_link_libraries(tests PRIVATE me Threads::Threads ZLIB::ZLIB)
 if(ME_SANITIZE)
   target_compile_options(tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
   target_link_options(tests PRIVATE -fsanitize=address,undefined)
+endif()
+if(ME_TSAN)
+  target_compile_options(tests PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
+  target_link_options(tests PRIVATE -fsanitize=thread)
 endif()
 add_test(NAME tests COMMAND tests)
 

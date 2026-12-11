@@ -45,3 +45,18 @@ jobs:
         run: cmake --build build -j --target tests
       - name: test under asan + ubsan
         run: ./build/tests
+
+  # The SPSC ring's memory ordering can only fail on x86 under ThreadSanitizer: the hardware
+  # orders stores strongly enough that a missing release still passes every plain test.
+  tsan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: zlib
+        run: sudo apt-get install -y zlib1g-dev
+      - name: configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DME_TSAN=ON
+      - name: build
+        run: cmake --build build -j --target tests
+      - name: test under tsan
+        run: ./build/tests
