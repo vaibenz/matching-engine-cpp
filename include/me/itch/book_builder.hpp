@@ -306,10 +306,13 @@ public:
         return i == kNone ? nullptr : &orders_[i];
     }
 
-    // Order references resting at one price, in queue order (oldest first).
-    std::vector<std::uint64_t> queue(std::uint16_t locate, char side, std::uint32_t price) {
+    // Order references resting at one price, in queue order (oldest first). A pure
+    // query: a stock the feed has not reached yet has an empty queue, rather than
+    // getting a book, since growing the book vector moves every StockBook in it.
+    std::vector<std::uint64_t> queue(std::uint16_t locate, char side, std::uint32_t price) const {
         std::vector<std::uint64_t> out;
-        PxLevel* lv = book(locate).side(side).find(price);
+        if (locate >= books_.size()) return out;
+        const PxLevel* lv = books_[locate].side(side).find(price);
         if (lv)
             for (std::uint32_t i = lv->head; i != kNone; i = orders_[i].next) out.push_back(orders_[i].ref);
         return out;

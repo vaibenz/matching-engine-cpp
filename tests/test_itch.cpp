@@ -230,6 +230,24 @@ TEST(itch_builder_applies_partial_cancel_execute_replace_delete) {
     CHECK_EQ(b.live_orders(), 2u);
 }
 
+// queue() is a query, so it must not change the builder. It used to go through
+// book(), which grows the book vector up to the locate asked for: asking about a
+// stock with no messages added empty books, and the resize moved every existing
+// book, so a StockBook& the caller held (as tests and observers do) dangled.
+TEST(itch_builder_queue_of_an_unseen_stock_changes_nothing) {
+    Writer w;
+    BookBuilder<> b;
+    w.add(1, 1, 7, 'B', 100, "X", 10'000);
+    feed(b, w);
+    const StockBook& s = b.book(1);
+    const std::size_t books = b.books().size();
+    CHECK(b.queue(5'000, 'B', 10'000).empty());
+    CHECK(b.queue(1, 'S', 10'000).empty());
+    CHECK_EQ(b.books().size(), books);
+    CHECK_EQ(s.best_bid(), 10'000u);  // still the same book, not a moved one
+    CHECK((b.queue(1, 'B', 10'000) == std::vector<std::uint64_t>{7}));
+}
+
 // The traded shares and notional behind itch_replay's "shares traded" and VWAP
 // columns. A C reports its own execution price, which need not be the order's
 // display price, and it is that price that traded. An overfill trades only the
