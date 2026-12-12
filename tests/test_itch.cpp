@@ -285,6 +285,39 @@ TEST(itch_builder_counts_feed_anomalies) {
     CHECK_EQ(b.stats().duplicate_ref, 1u);
 }
 
+// The peak of live orders is what itch_replay reports for the day's memory
+// high water mark. It counts orders actually resting: a replace removes the old
+// order before it adds the new one, so it never raises the peak, and adds the
+// builder skips (a duplicate reference, a bad side) are not orders at all.
+TEST(itch_builder_peak_orders_counts_only_orders_resting_at_once) {
+    Writer w;
+    BookBuilder<> b;
+    w.add(1, 1, 5, 'B', 100, "X", 10'000);
+    w.add(2, 1, 6, 'B', 100, "X", 10'000);
+    w.add(3, 1, 7, 'S', 100, "X", 10'100);
+    feed(b, w);
+    CHECK_EQ(b.stats().peak_orders, 3u);
+
+    w.remove(4, 1, 5);
+    w.remove(5, 1, 6);
+    w.add(6, 1, 8, 'B', 100, "X", 9'900);
+    feed(b, w);
+    CHECK_EQ(b.live_orders(), 2u);
+    CHECK_EQ(b.stats().peak_orders, 3u);  // the peak stays where it was
+
+    w.add(7, 1, 9, 'B', 100, "X", 9'900);
+    w.replace(8, 1, 7, 10, 100, 10'200);    // three live, and still three through the replace
+    w.add(9, 1, 9, 'B', 100, "X", 9'800);   // duplicate reference: skipped
+    w.add(10, 1, 11, 'Z', 100, "X", 9'800); // bad side: skipped
+    feed(b, w);
+    CHECK_EQ(b.live_orders(), 3u);
+    CHECK_EQ(b.stats().peak_orders, 3u);
+
+    w.add(11, 1, 12, 'S', 100, "X", 10'300);
+    feed(b, w);
+    CHECK_EQ(b.stats().peak_orders, 4u);
+}
+
 // A delete used to be passed down as a cancel of UINT32_MAX shares, so a real X
 // for 4,294,967,295 shares was taken for a delete and never counted as an
 // overfill, however few shares the order had. It still removes the whole order.
