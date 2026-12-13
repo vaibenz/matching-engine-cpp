@@ -52,6 +52,11 @@ int main(int argc, char** argv) try {
         std::fprintf(stderr, "%s", kUsage);
         return 2;
     }
+    // The day file comes first, as in itch_replay. With it left out or put last, the options were read one
+    // place off: "--symbols AAPL day.gz" was refused as "unknown option AAPL", and "--lot --symbols AAPL"
+    // tried to open a day file called --lot.
+    if (argv[1][0] == '\0' || argv[1][0] == '-')
+        return usage_error(std::string("the day file must come first, not ") + (argv[1][0] ? argv[1] : "\"\""));
     MmConfig cfg;
     std::vector<std::string> symbols;
     std::vector<std::string> given;
