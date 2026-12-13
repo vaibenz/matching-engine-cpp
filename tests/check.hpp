@@ -2,6 +2,7 @@
 // Tiny test harness, so the repo builds with nothing but a compiler.
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <functional>
 #include <string>
 #include <vector>
@@ -27,11 +28,21 @@ struct Register {
     Register(const char* n, std::function<void()> f) { registry().push_back({n, std::move(f)}); }
 };
 
+// An exception that escapes a case fails that case and the run goes on. Uncaught, it
+// reached std::terminate: the run aborted without naming the case, and none after it ran.
 inline int run_all() {
     int failed_cases = 0;
     for (auto& c : registry()) {
         int before = failures();
-        c.fn();
+        try {
+            c.fn();
+        } catch (const std::exception& e) {
+            ++failures();
+            std::printf("  threw: %s\n", e.what());
+        } catch (...) {
+            ++failures();
+            std::printf("  threw something that is not a std::exception\n");
+        }
         if (failures() != before) {
             ++failed_cases;
             std::printf("FAIL  %s\n", c.name);
