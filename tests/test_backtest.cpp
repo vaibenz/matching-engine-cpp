@@ -346,6 +346,41 @@ TEST(backtest_markout_measures_adverse_selection) {
     CHECK(std::fabs(f.markout[1] - (-0.04)) < 1e-9);  // mid 9.96 vs 10.00: lost 4 cents a share
 }
 
+// The markouts mm_backtest prints are per share: each fill weighs by its size,
+// and a fill counts at a horizon only once that horizon has passed. Every test
+// above has one fill, so an average over fills instead of shares, or one that
+// counted a fill not yet marked as a markout of 0, passed them all. Here 60
+// shares mark 0 and then 40 shares mark +0.5 cents at 100 ms, so the average is
+// +0.2 cents, not +0.25; and at 1 s only the 60 share fill has been marked.
+TEST(backtest_markout_average_is_per_share_over_the_fills_marked_so_far) {
+    Harness h(config());
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'B', 100, "TEST", 100'000);
+    h.w.add(t + 1, 1, 2, 'S', 100, "TEST", 100'200);
+    h.w.add(t + 50 * us, 1, 3, 'B', 100, "TEST", 100'000);  // behind us
+    h.w.executed(t + 100 * us, 1, 1, 100, 1);                // nothing ahead now
+    h.w.executed(t + 101 * us, 1, 3, 60, 2);                 // we buy 60 at 10.00
+    h.w.executed(t + 50'101 * us, 1, 3, 40, 3);              // 50 ms later, the other 40
+    h.w.add(t + 60'000 * us, 1, 4, 'B', 100, "TEST", 99'800);     // mid 10.00
+    h.w.add(t + 100'200 * us, 1, 5, 'S', 100, "TEST", 100'200);   // marks the 60 at 100 ms: 0
+    h.w.add(t + 120'000 * us, 1, 6, 'B', 100, "TEST", 99'900);    // mid 10.005
+    h.w.add(t + 150'200 * us, 1, 7, 'S', 100, "TEST", 100'200);   // marks the 40 at 100 ms: +0.5 cents
+    h.w.add(t + 1'020'000 * us, 1, 8, 'S', 100, "TEST", 100'200); // marks only the 60 at 1 s: +0.5 cents
+    h.run();
+    const auto& fills = h.st().fills;
+    CHECK_EQ(fills.size(), 2u);
+    if (fills.size() == 2) {
+        CHECK_EQ(fills[0].shares, 60u);
+        CHECK_EQ(fills[1].shares, 40u);
+        CHECK_EQ(fills[0].marked, 2);
+        CHECK_EQ(fills[1].marked, 1);
+    }
+    const auto s = h.b.observer().summary(h.st());
+    CHECK(std::fabs(s.markout[0] - 0.002) < 1e-9);  // (60 x 0 + 40 x 0.005) / 100 shares
+    CHECK(std::fabs(s.markout[1] - 0.005) < 1e-9);  // the 60 alone, not (60 x 0.005 + 40 x 0) / 100
+    CHECK_EQ(s.markout[2], 0.0);                    // nothing has reached 10 s
+}
+
 // Prices are 4 implied decimals in 32 bits, so a stock near $300,000 (Berkshire A
 // traded there in 2019) has bid + ask past 2^32. The mid used for markouts and for
 // marking the inventory must not be summed in 32 bits.
