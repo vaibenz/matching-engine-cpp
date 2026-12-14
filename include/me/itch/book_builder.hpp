@@ -215,7 +215,7 @@ struct NullObserver {
 struct BuilderStats {
     std::array<std::uint64_t, 128> by_type{};
     std::uint64_t messages = 0;
-    std::uint64_t unknown_ref = 0;      // E, C, X, D or U for an order we never saw
+    std::uint64_t unknown_ref = 0;      // E, C, X, D or U for an order we never saw, or saw in another stock
     std::uint64_t overfill = 0;         // executed or cancelled more than was resting
     std::uint64_t duplicate_ref = 0;    // add or replace to a reference that is already live
     std::uint64_t bad_side = 0;         // add whose side byte is neither 'B' nor 'S'
@@ -242,10 +242,10 @@ public:
             case 'R': directory(m); break;
             case 'A':
             case 'F': add(m.timestamp(), m.locate(), m.add_ref(), m.add_side(), m.add_price(), m.add_shares()); break;
-            case 'E': execute(m.timestamp(), m.ref(), m.exec_shares(), 0, false); break;
-            case 'C': execute(m.timestamp(), m.ref(), m.exec_shares(), m.exec_price(), true); break;
-            case 'X': reduce(m.timestamp(), m.ref(), m.cancel_shares(), false); break;
-            case 'D': reduce(m.timestamp(), m.ref(), UINT32_MAX, true); break;
+            case 'E': execute(m.timestamp(), m.locate(), m.ref(), m.exec_shares(), 0, false); break;
+            case 'C': execute(m.timestamp(), m.locate(), m.ref(), m.exec_shares(), m.exec_price(), true); break;
+            case 'X': reduce(m.timestamp(), m.locate(), m.ref(), m.cancel_shares(), false); break;
+            case 'D': reduce(m.timestamp(), m.locate(), m.ref(), UINT32_MAX, true); break;
             case 'U': replace(m); break;
             case 'P': {
                 if (m.trade_shares() == 0) {  // nothing traded: skipped and counted like an E, C or X for no shares
@@ -398,18 +398,29 @@ private:
         return removed;
     }
 
+    // The live order a message for this stock names, or kNone. Every message carries its stock's
+    // locate, and the observer's before() is called for that stock. An order that is live in another
+    // stock used to be changed anyway: that stock's book moved without its before() (a backtest quote
+    // due to change first was not), and a damaged locate never showed up as a feed anomaly.
+    std::uint32_t find_order(std::uint16_t locate, std::uint64_t ref) {
+        const std::uint32_t i = ids_.find(ref);
+        if (i == kNone || orders_[i].locate != locate) {
+            ++stats_.unknown_ref;
+            return kNone;
+        }
+        return i;
+    }
+
     void finish(std::uint32_t i) {
         if (orders_[i].shares != 0) return;
         ids_.erase(orders_[i].ref);
         release(i);
     }
 
-    void execute(std::uint64_t ts, std::uint64_t ref, std::uint32_t shares, std::uint32_t price, bool with_price) {
-        const std::uint32_t i = ids_.find(ref);
-        if (i == kNone) {
-            ++stats_.unknown_ref;
-            return;
-        }
+    void execute(std::uint64_t ts, std::uint16_t locate, std::uint64_t ref, std::uint32_t shares, std::uint32_t price,
+                 bool with_price) {
+        const std::uint32_t i = find_order(locate, ref);
+        if (i == kNone) return;
         if (shares == 0) {  // nothing traded: an observer must not read it as a trade, let alone a sweep
             ++stats_.zero_shares;
             return;
@@ -429,12 +440,9 @@ private:
     // Removes `shares` from an order, or all of it for a delete. A delete is told
     // apart by `whole`, not by shares == UINT32_MAX: an X can carry that many
     // shares, and against a smaller order it is an overfill like any other.
-    void reduce(std::uint64_t ts, std::uint64_t ref, std::uint32_t shares, bool whole) {
-        const std::uint32_t i = ids_.find(ref);
-        if (i == kNone) {
-            ++stats_.unknown_ref;
-            return;
-        }
+    void reduce(std::uint64_t ts, std::uint16_t locate, std::uint64_t ref, std::uint32_t shares, bool whole) {
+        const std::uint32_t i = find_order(locate, ref);
+        if (i == kNone) return;
         if (!whole && shares == 0) {  // a cancel of nothing: not a change an observer should see, as for E and C
             ++stats_.zero_shares;
             return;
@@ -451,11 +459,8 @@ private:
     // U: the original order is removed and a new one (new reference, same
     // stock and side) joins the back of the queue at the new price.
     void replace(const Message& m) {
-        const std::uint32_t i = ids_.find(m.replace_old());
-        if (i == kNone) {
-            ++stats_.unknown_ref;
-            return;
-        }
+        const std::uint32_t i = find_order(m.locate(), m.replace_old());
+        if (i == kNone) return;
         check_ref(m.replace_new());  // a bad new reference must not cost the old order
         if (m.replace_new() != m.replace_old() && ids_.contains(m.replace_new())) {
             ++stats_.duplicate_ref;  // nor may one that is already live
@@ -471,7 +476,7 @@ private:
         }
         const std::uint16_t locate = orders_[i].locate;
         const char side = orders_[i].side;
-        reduce(m.timestamp(), m.replace_old(), UINT32_MAX, true);
+        reduce(m.timestamp(), locate, m.replace_old(), UINT32_MAX, true);
         add(m.timestamp(), locate, m.replace_new(), side, m.replace_price(), m.replace_shares());
     }
 

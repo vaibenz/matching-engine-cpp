@@ -285,6 +285,42 @@ TEST(itch_builder_counts_feed_anomalies) {
     CHECK_EQ(b.stats().duplicate_ref, 1u);
 }
 
+// Every message names its stock, and the observer's before() is called for that
+// stock. An E, C, X, D or U naming an order that is live in another stock used
+// to change that other stock's book without its before() and without counting
+// anything, so a damaged locate passed --strict. It is now an unknown reference
+// for the stock it names, and the order is left as it was.
+TEST(itch_builder_skips_an_order_message_for_another_stock) {
+    Writer w;
+    BookBuilder<> b;
+    w.add(1, 1, 5, 'B', 100, "X", 10'000);
+    w.add(2, 2, 6, 'S', 100, "Y", 10'100);
+    w.executed(3, 2, 5, 10, 1);                    // stock 2, order 5 is stock 1's
+    w.executed_with_price(4, 2, 5, 10, 2, 10'000);
+    w.cancel(5, 2, 5, 10);
+    w.remove(6, 2, 5);
+    w.replace(7, 2, 5, 7, 100, 10'050);
+    w.remove(8, 1, 6);                             // and the other way round
+    feed(b, w);
+    CHECK_EQ(b.stats().unknown_ref, 6u);
+    CHECK_EQ(b.stats().overfill, 0u);
+    CHECK_EQ(b.live_orders(), 2u);
+    CHECK(b.order(5) && b.order(5)->shares == 100u);
+    CHECK(b.order(6) && b.order(6)->shares == 100u);
+    CHECK(b.order(7) == nullptr);
+    CHECK(!b.book(1).bids.empty() && b.book(1).bids.best().total == 100u);
+    CHECK_EQ(b.book(1).executed_shares, 0u);
+    CHECK_EQ(b.book(1).messages, 1u);
+    CHECK(!b.book(2).asks.empty() && b.book(2).asks.best().total == 100u);
+    CHECK(b.book(2).bids.empty());
+    CHECK_EQ(b.book(2).messages, 1u);
+
+    w.executed(9, 1, 5, 10, 3);  // named with its own stock it still applies
+    feed(b, w);
+    CHECK(b.order(5) && b.order(5)->shares == 90u);
+    CHECK_EQ(b.stats().unknown_ref, 6u);
+}
+
 // The peak of live orders is what itch_replay reports for the day's memory
 // high water mark. It counts orders actually resting: a replace removes the old
 // order before it adds the new one, so it never raises the peak, and adds the
