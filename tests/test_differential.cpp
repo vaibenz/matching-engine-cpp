@@ -1,6 +1,8 @@
 // Replays random command streams through the real book and the naive
 // reference book. After every command both must have produced exactly the
-// same events, and every 16 commands the same depth on both sides. The ladder
+// same events and returned the same value (the quantity a submit filled, or
+// whether a cancel or modify was applied), and every 16 commands the same
+// depth on both sides. The ladder
 // book also has its internal bookkeeping audited after every single command.
 #include <algorithm>
 #include <cstdio>
@@ -75,19 +77,16 @@ long run_stream(std::uint64_t seed, int commands, bool edges = false) {
             if (pick(100) == 0) q = kMaxQty + pick(2);  // at and just over the cap
             OrderId id = pick(25) == 0 ? target : next_id++;  // occasional duplicate
             recent.emplace_back(id, p);
-            book.submit(id, s, t, p, q);
-            ref.submit(id, s, t, p, q);
+            if (book.submit(id, s, t, p, q) != ref.submit(id, s, t, p, q)) return i;
         } else if (roll < 80) {
-            book.cancel(target);
-            ref.cancel(target);
+            if (book.cancel(target) != ref.cancel(target)) return i;
         } else {
             Price p = pick(30) == 0 ? -1 : good(mid + pick(21) - 10);
             if (target_px > 0 && pick(5) < 2) p = target_px;  // same price: the keep priority path
             Qty q = pick(30) == 0 ? 0 : 1 + pick(30);
             if (pick(100) == 0) q = kMaxQty + pick(2);
             if (p > 0) recent.emplace_back(target, p);
-            book.modify(target, p, q);
-            ref.modify(target, p, q);
+            if (book.modify(target, p, q) != ref.modify(target, p, q)) return i;
         }
         if (a != b) return i;
         if constexpr (requires { book.check_invariants(); }) {
