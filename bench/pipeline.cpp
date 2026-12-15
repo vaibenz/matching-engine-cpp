@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -114,8 +115,12 @@ double pct(std::vector<std::uint64_t>& v, double p, const Clock& clk) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    const std::size_t n = argc > 1 ? std::strtoull(argv[1], nullptr, 10) : 2'000'000;
-    const std::int64_t seed = argc > 2 ? std::strtoll(argv[2], nullptr, 10) : 42;
+    std::size_t n = 0;
+    std::int64_t seed = 0;
+    if (const std::string why = parse_args(argc, argv, n, seed); !why.empty()) {
+        std::fprintf(stderr, "pipeline: %s\nusage: pipeline [commands] [seed]\n", why.c_str());
+        return 2;
+    }
     if (std::thread::hardware_concurrency() < 2) {
         std::printf("needs at least 2 cpus\n");
         return 1;

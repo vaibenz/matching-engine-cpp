@@ -5,7 +5,9 @@
 //
 // Mix: ~55% limit orders near the touch, 25% cancels of live orders,
 // 10% modifies, 7% IOC, 3% market, around a random walk mid price.
+#include <charconv>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "java_random.hpp"
@@ -25,6 +27,29 @@ struct Command {
 };
 
 inline constexpr Price kMaxPrice = 1 << 15;
+
+// Reads the optional [commands] [seed] arguments that bench and pipeline take
+// (2,000,000 and 42 when left out). They were read with strtoull and strtoll,
+// so "0" or a typo like "2M" meant zero commands and both tools then read the
+// latency of an empty run past the end of a vector and crashed, "-5" meant
+// 2^64 - 5 commands, and a mistyped seed quietly became seed 0, a different
+// stream from the one the trade counts are quoted for. Now the count must be a
+// positive whole number and the seed a whole number (any 64 bit value, as
+// java.util.Random takes a long). Returns "" or why the arguments were refused.
+inline std::string parse_args(int argc, char** argv, std::size_t& n, std::int64_t& seed) {
+    n = 2'000'000;
+    seed = 42;
+    if (argc > 3) return "too many arguments";
+    auto whole = [](const char* s, auto& out) {
+        const char* end = s + std::char_traits<char>::length(s);
+        auto [p, ec] = std::from_chars(s, end, out);
+        return ec == std::errc() && p == end && p != s;
+    };
+    if (argc > 1 && (!whole(argv[1], n) || n == 0))
+        return std::string("the command count must be a positive whole number, not ") + argv[1];
+    if (argc > 2 && !whole(argv[2], seed)) return std::string("the seed must be a whole number, not ") + argv[2];
+    return "";
+}
 
 inline Price passive_price(Side s, Price mid, JavaRandom& rnd) {
     Price off = 1 + rnd.next_int(20);

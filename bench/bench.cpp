@@ -114,8 +114,12 @@ std::vector<Command> sparse_flow(std::size_t n) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    const std::size_t n = argc > 1 ? std::strtoull(argv[1], nullptr, 10) : 2'000'000;
-    const std::int64_t seed = argc > 2 ? std::strtoll(argv[2], nullptr, 10) : 42;
+    std::size_t n = 0;
+    std::int64_t seed = 0;
+    if (const std::string why = parse_args(argc, argv, n, seed); !why.empty()) {
+        std::fprintf(stderr, "bench: %s\nusage: bench [commands] [seed]\n", why.c_str());
+        return 2;
+    }
 
     std::printf("generating %zu commands (seed %lld)...\n", n, (long long)seed);
     auto cmds = generate(n, seed);
