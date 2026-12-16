@@ -100,6 +100,42 @@ TEST(backtest_only_orders_ahead_of_us_move_us_up_the_queue) {
     CHECK_EQ(h.st().bid.remaining, 70u);
 }
 
+// A U is one change to the book, not a delete and then an add. Order 1 is alone
+// at the bid, ahead of us, and is replaced at the same price. Taken in two
+// halves, the bid level emptied in between, so the quote was steered away and
+// back: two quote updates, and once they reached the exchange the quote was
+// pulled from the front of the queue and re-joined behind the new order 4, so
+// the trade against order 4 missed us.
+TEST(backtest_a_replace_alone_at_the_touch_keeps_our_place) {
+    Harness h(config());
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'B', 100, "TEST", 100'000);
+    h.w.add(t + 1, 1, 2, 'S', 100, "TEST", 100'500);           // two sided: we decide to quote
+    h.w.add(t + 100 * us, 1, 3, 'S', 100, "TEST", 100'500);    // our quotes are live by now
+    h.run();
+    CHECK(h.st().bid.live);
+    CHECK_EQ(h.st().bid.ahead, 100u);
+    const std::uint64_t updates = h.st().quote_updates;
+
+    h.w.replace(t + 200 * us, 1, 1, 4, 100, 100'000);  // order 1 loses its priority: now behind us
+    h.run();
+    CHECK(h.st().bid.live);
+    CHECK(!h.st().bid.pending);
+    CHECK_EQ(h.st().bid.ahead, 0u);
+    CHECK_EQ(h.st().quote_updates, updates);  // the touch never moved
+
+    h.w.executed(t + 300 * us, 1, 4, 30, 1);  // the aggressor reaches order 4, behind us: it hits us first
+    h.run();
+    CHECK_EQ(h.st().inventory, 30);
+    CHECK_EQ(h.st().bid.remaining, 70u);
+
+    h.w.replace(t + 400 * us, 1, 4, 5, 70, 100'100);  // order 4, alone at the bid, moves up a cent
+    h.run();
+    CHECK_EQ(h.st().quote_updates, updates + 1);  // one move to follow it, not a step down first
+    CHECK(h.st().bid.pending);
+    CHECK_EQ(h.st().bid.target, 100'100u);
+}
+
 TEST(backtest_trade_through_fills_completely) {
     Harness h(config());
     std::uint64_t t = kOpen;

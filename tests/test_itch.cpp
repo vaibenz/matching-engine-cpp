@@ -451,6 +451,7 @@ TEST(itch_builder_passes_a_hidden_trade_on_and_skips_one_for_zero_shares) {
         void on_execute(std::uint64_t, const StockBook&, const BookOrder&, std::uint32_t, std::uint32_t,
                         std::uint32_t) {}
         void on_reduce(std::uint64_t, const StockBook&, const BookOrder&, std::uint32_t, std::uint32_t) {}
+        void on_replace(std::uint64_t, const StockBook&, const BookOrder&, const BookOrder&) {}
         void on_hidden_trade(std::uint64_t ts, const StockBook& b, char side, std::uint32_t shares,
                              std::uint32_t price) {
             log->push_back(std::to_string(ts) + " " + b.name() + " " + side + " " + std::to_string(shares) + "@" +

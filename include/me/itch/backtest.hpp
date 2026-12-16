@@ -160,10 +160,18 @@ public:
     }
 
     void on_reduce(std::uint64_t ts, const StockBook& b, const BookOrder& o, std::uint32_t shares, std::uint32_t) {
-        if (State* s = state_for(b)) {
-            Quote& q = o.side == 'B' ? s->bid : s->ask;
-            if (q.live && o.price == q.price && o.seq <= q.join_seq) q.ahead -= std::min<std::uint64_t>(q.ahead, shares);
-        }
+        left_queue(b, o, shares);
+        after(ts, b);
+    }
+
+    // A U is one change: the old order leaves our queue (losing its priority) and the new one joins
+    // the back of its level. Steering in between, as when a U arrived as a delete then an add, saw a
+    // book that never existed: with the old order alone at the touch, the touch moved away and came
+    // back, so a quote at the front of the queue was pulled and re-joined behind the new order, and
+    // two quote updates were counted for a book that did not change.
+    void on_replace(std::uint64_t ts, const StockBook& b, const BookOrder& old_order, const BookOrder& new_order) {
+        left_queue(b, old_order, old_order.shares);
+        last_seq_ = new_order.seq;
         after(ts, b);
     }
 
@@ -233,6 +241,14 @@ private:
     }
 
     static constexpr int kUnseen = -2, kIgnored = -1;
+
+    // Shares of an order that was ahead of our quote have left the queue.
+    void left_queue(const StockBook& b, const BookOrder& o, std::uint32_t shares) {
+        if (State* s = state_for(b)) {
+            Quote& q = o.side == 'B' ? s->bid : s->ask;
+            if (q.live && o.price == q.price && o.seq <= q.join_seq) q.ahead -= std::min<std::uint64_t>(q.ahead, shares);
+        }
+    }
 
     bool trading(std::uint64_t ts) const { return ts >= cfg_.start_ns && ts < cfg_.stop_ns; }
 

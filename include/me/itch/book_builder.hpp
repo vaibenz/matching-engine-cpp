@@ -207,6 +207,11 @@ struct NullObserver {
     // cancelled or deleted (remaining == 0 means the order is gone)
     void on_reduce(std::uint64_t /*ts*/, const StockBook&, const BookOrder&, std::uint32_t /*shares*/,
                    std::uint32_t /*remaining*/) {}
+    // replaced (U): old_order (with the shares it had) is gone and new_order joined the back of its queue, in one change. An
+    // observer that reacted to the delete and the add one at a time would see a book that never existed
+    // in between: with old_order alone at the touch, a book whose best price had moved away.
+    void on_replace(std::uint64_t /*ts*/, const StockBook&, const BookOrder& /*old_order*/,
+                    const BookOrder& /*new_order*/) {}
     // a trade against a hidden order (P): no effect on the visible book
     void on_hidden_trade(std::uint64_t /*ts*/, const StockBook&, char /*side*/, std::uint32_t /*shares*/,
                          std::uint32_t /*price*/) {}
@@ -346,24 +351,26 @@ private:
         free_ = i;
     }
 
-    void add(std::uint64_t ts, std::uint16_t locate, std::uint64_t ref, char side, std::uint32_t price,
-             std::uint32_t shares) {
+    // Returns the new order's slab index, or kNone for an add that was skipped. With notify false the
+    // observer is not told (replace() tells it about the whole U once).
+    std::uint32_t add(std::uint64_t ts, std::uint16_t locate, std::uint64_t ref, char side, std::uint32_t price,
+                      std::uint32_t shares, bool notify = true) {
         check_ref(ref);  // before anything is touched, so a throw leaves the book as it was
         if (side != 'B' && side != 'S') {  // side('X') would quietly file it as an ask
             ++stats_.bad_side;
-            return;
+            return kNone;
         }
         if (shares == 0) {  // would leave a level with an order but no shares, which still counts as the touch
             ++stats_.zero_shares;
-            return;
+            return kNone;
         }
         if (price == 0) {  // 0 is what best_bid() and best_ask() return for an empty side
             ++stats_.zero_price;
-            return;
+            return kNone;
         }
         if (ids_.contains(ref)) {
             ++stats_.duplicate_ref;
-            return;
+            return kNone;
         }
         StockBook& b = book(locate);
         ++b.messages;
@@ -378,7 +385,8 @@ private:
         ++lv.count;
         ids_.insert(ref, i);
         stats_.peak_orders = std::max<std::uint64_t>(stats_.peak_orders, ids_.size());
-        obs_.on_add(ts, b, o);
+        if (notify) obs_.on_add(ts, b, o);
+        return i;
     }
 
     // Removes `shares` from an order (all of it if shares >= remaining).
@@ -440,7 +448,8 @@ private:
     // Removes `shares` from an order, or all of it for a delete. A delete is told
     // apart by `whole`, not by shares == UINT32_MAX: an X can carry that many
     // shares, and against a smaller order it is an overfill like any other.
-    void reduce(std::uint64_t ts, std::uint16_t locate, std::uint64_t ref, std::uint32_t shares, bool whole) {
+    void reduce(std::uint64_t ts, std::uint16_t locate, std::uint64_t ref, std::uint32_t shares, bool whole,
+                BookOrder* removed = nullptr) {
         const std::uint32_t i = find_order(locate, ref);
         if (i == kNone) return;
         if (!whole && shares == 0) {  // a cancel of nothing: not a change an observer should see, as for E and C
@@ -453,11 +462,17 @@ private:
         const std::uint32_t done = take(i, shares, b);
         const BookOrder snapshot = orders_[i];
         finish(i);
+        if (removed) {  // the first half of a U: replace() tells the observer
+            *removed = snapshot;
+            removed->shares = done;
+            return;
+        }
         obs_.on_reduce(ts, b, snapshot, done, snapshot.shares);
     }
 
     // U: the original order is removed and a new one (new reference, same
-    // stock and side) joins the back of the queue at the new price.
+    // stock and side) joins the back of the queue at the new price. The observer
+    // sees both halves at once through on_replace, never the book in between.
     void replace(const Message& m) {
         const std::uint32_t i = find_order(m.locate(), m.replace_old());
         if (i == kNone) return;
@@ -476,8 +491,10 @@ private:
         }
         const std::uint16_t locate = orders_[i].locate;
         const char side = orders_[i].side;
-        reduce(m.timestamp(), locate, m.replace_old(), UINT32_MAX, true);
-        add(m.timestamp(), locate, m.replace_new(), side, m.replace_price(), m.replace_shares());
+        BookOrder old{};
+        reduce(m.timestamp(), locate, m.replace_old(), UINT32_MAX, true, &old);
+        const std::uint32_t n = add(m.timestamp(), locate, m.replace_new(), side, m.replace_price(), m.replace_shares(), false);
+        if (n != kNone) obs_.on_replace(m.timestamp(), book(locate), old, orders_[n]);  // add() skips nothing ruled out above
     }
 
     Observer obs_;
