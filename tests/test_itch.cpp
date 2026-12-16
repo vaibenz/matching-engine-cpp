@@ -574,6 +574,44 @@ TEST(itch_builder_replace_onto_live_reference_keeps_old_order) {
     CHECK(b.book(1).bids.find(10'000) == nullptr);
 }
 
+// A U reaches the observer once, through on_replace, with the old order and the
+// shares it had, the new order, and the book already holding the new order and
+// not the old. Not as on_reduce then on_add as well, which an observer counting
+// events would see twice, and not at all for a U the builder skips.
+TEST(itch_builder_tells_the_observer_about_a_replace_once) {
+    struct Log {
+        std::vector<std::string>* log;
+        void before(std::uint64_t, const StockBook&) {}
+        void on_add(std::uint64_t, const StockBook&, const BookOrder& o) { log->push_back("add " + std::to_string(o.ref)); }
+        void on_execute(std::uint64_t, const StockBook&, const BookOrder&, std::uint32_t, std::uint32_t,
+                        std::uint32_t) {}
+        void on_reduce(std::uint64_t, const StockBook&, const BookOrder& o, std::uint32_t shares, std::uint32_t) {
+            log->push_back("reduce " + std::to_string(o.ref) + " " + std::to_string(shares));
+        }
+        void on_replace(std::uint64_t, const StockBook& b, const BookOrder& old_order, const BookOrder& new_order) {
+            const PxLevel* lv = b.bids.find(new_order.price);
+            log->push_back("replace " + std::to_string(old_order.ref) + "x" + std::to_string(old_order.shares) + "@" +
+                           std::to_string(old_order.price) + " -> " + std::to_string(new_order.ref) + "x" +
+                           std::to_string(new_order.shares) + "@" + std::to_string(new_order.price) + " book " +
+                           std::to_string(b.best_bid()) + " " + std::to_string(lv ? lv->total : 0));
+        }
+        void on_hidden_trade(std::uint64_t, const StockBook&, char, std::uint32_t, std::uint32_t) {}
+    };
+    std::vector<std::string> log;
+    Writer w;
+    BookBuilder<Log> b(Log{&log});
+    w.add(1, 1, 5, 'B', 100, "X", 10'000);
+    w.add(2, 1, 6, 'B', 300, "X", 9'900);
+    w.replace(3, 1, 5, 7, 250, 10'100);  // a real replace
+    w.replace(4, 1, 7, 6, 50, 10'200);   // onto a live reference: skipped
+    w.replace(5, 1, 7, 8, 0, 10'200);    // for zero shares: skipped
+    w.replace(6, 1, 9, 10, 50, 10'200);  // of an order that does not exist: skipped
+    Framer::each(w.buffer().data(), w.buffer().size(), [&](const Message& m) { b.on(m); });
+    CHECK((log == std::vector<std::string>{"add 5", "add 6", "replace 5x100@10000 -> 7x250@10100 book 10100 250"}));
+    CHECK_EQ(b.live_orders(), 2u);
+    CHECK(b.book(1).bids.find(10'000) == nullptr);
+}
+
 TEST(itch_differential_against_the_matching_engine) {
     for (std::uint64_t seed : {1u, 2u, 3u}) {
         SyntheticSession session(40, seed);
