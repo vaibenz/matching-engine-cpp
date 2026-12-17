@@ -120,7 +120,7 @@ TEST(backtest_a_replace_alone_at_the_touch_keeps_our_place) {
     h.w.replace(t + 200 * us, 1, 1, 4, 100, 100'000);  // order 1 loses its priority: now behind us
     h.run();
     CHECK(h.st().bid.live);
-    CHECK(!h.st().bid.pending);
+    CHECK(!h.st().bid.pending());
     CHECK_EQ(h.st().bid.ahead, 0u);
     CHECK_EQ(h.st().quote_updates, updates);  // the touch never moved
 
@@ -132,8 +132,8 @@ TEST(backtest_a_replace_alone_at_the_touch_keeps_our_place) {
     h.w.replace(t + 400 * us, 1, 4, 5, 70, 100'100);  // order 4, alone at the bid, moves up a cent
     h.run();
     CHECK_EQ(h.st().quote_updates, updates + 1);  // one move to follow it, not a step down first
-    CHECK(h.st().bid.pending);
-    CHECK_EQ(h.st().bid.target, 100'100u);
+    CHECK(h.st().bid.pending());
+    CHECK_EQ(h.st().bid.target(), 100'100u);
 }
 
 TEST(backtest_trade_through_fills_completely) {
@@ -240,6 +240,46 @@ TEST(backtest_latency_means_early_trades_miss_us) {
     CHECK(!h.st().bid.live);
 }
 
+// A pull already on its way reaches the exchange on time, whatever we decide
+// after it. The ask goes away, so the bid is pulled (effective at 300 us); 50 us
+// later the ask is back and we decide to bid again (effective at 350 us). That
+// second decision used to overwrite the pull, so the bid stayed live and kept its
+// place until 350 us and was filled at 330 us by an order behind it.
+TEST(backtest_a_later_decision_does_not_delay_a_pull_on_its_way) {
+    MmConfig c = config();
+    c.latency_ns = 100 * us;
+    Harness h(c);
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'B', 100, "TEST", 100'000);
+    h.w.add(t + 1, 1, 2, 'S', 100, "TEST", 100'500);           // two sided: we decide to quote
+    h.w.remove(t + 200 * us, 1, 2);                             // quotes live by now; no ask: pull both
+    h.run();
+    CHECK(h.st().bid.live);
+    CHECK_EQ(h.st().bid.ahead, 100u);
+    CHECK(h.st().bid.pending());
+    CHECK_EQ(h.st().bid.target(), 0u);
+
+    h.w.add(t + 250 * us, 1, 3, 'S', 100, "TEST", 100'500);    // two sided again: bid again, the pull still on its way
+    h.w.add(t + 260 * us, 1, 4, 'B', 100, "TEST", 100'000);
+    h.run();
+    CHECK(h.st().bid.live);                                     // the pull has not reached the exchange yet
+    CHECK_EQ(h.st().bid.target(), 100'000u);
+
+    h.w.executed(t + 320 * us, 1, 1, 100, 1);                  // the pull is in: we are out of the queue
+    h.w.executed(t + 330 * us, 1, 4, 50, 2);
+    h.run();
+    CHECK(!h.st().bid.live);
+    CHECK_EQ(h.st().inventory, 0);
+    CHECK(h.st().fills.empty());
+
+    h.w.add(t + 400 * us, 1, 5, 'B', 100, "TEST", 99'900);     // the new bid is in, behind what is left of order 4
+    h.run();
+    CHECK(h.st().bid.live);
+    CHECK(!h.st().bid.pending());
+    CHECK_EQ(h.st().bid.price, 100'000u);
+    CHECK_EQ(h.st().bid.ahead, 50u);
+}
+
 // A latency so long the change never reaches the exchange must mean exactly
 // that. ts + latency used to wrap past 2^64 to a time in the past, so the
 // quote went live on the next message, as if there were no latency at all.
@@ -255,7 +295,7 @@ TEST(backtest_huge_latency_never_quotes) {
     h.w.executed(t + 300 * us, 1, 3, 100, 2);  // the whole bid level trades
     h.run();
     CHECK(!h.st().bid.live);
-    CHECK(h.st().bid.pending);
+    CHECK(h.st().bid.pending());
     CHECK_EQ(h.st().inventory, 0);
     CHECK(h.st().fills.empty());
 }

@@ -17,7 +17,8 @@
 //
 // Latency. Every quote, cancel and replace takes effect `latency_ns` after the
 // decision, and the old quote stays live until then, so it can still be hit
-// while we are trying to move it.
+// while we are trying to move it. Changes reach the exchange in the order they
+// were decided, each at its own time: a later one never delays an earlier one.
 //
 // Markouts. For each fill, the mid price 100 ms, 1 s and 10 s later shows how
 // much the fill was adverse selection (we bought just before the price fell).
@@ -97,10 +98,15 @@ public:
         std::uint32_t remaining = 0;
         std::uint64_t ahead = 0;     // shares resting ahead of us at our price
         std::uint64_t join_seq = 0;  // orders with seq <= this were there before us
-        // a pending change: becomes effective at `at`
-        bool pending = false;
-        std::uint64_t at = 0;
-        std::uint32_t target = 0;    // 0 = cancel
+        // Changes sent but not yet at the exchange, oldest first. Each becomes effective at its own `at`,
+        // so a later decision never holds back one already on its way.
+        struct Change {
+            std::uint64_t at;
+            std::uint32_t target;  // 0 = cancel
+        };
+        std::deque<Change> sent;
+        bool pending() const { return !sent.empty(); }
+        std::uint32_t target() const { return sent.empty() ? 0 : sent.back().target; }  // the latest decision
     };
 
     struct State {
@@ -270,30 +276,37 @@ private:
                                           : s.inventory - static_cast<std::int64_t>(cfg_.lot) >= -cfg_.max_inventory;
             if (room) want = side == 'B' ? bb : ba;
         }
-        const std::uint32_t have = q.pending ? q.target : (q.live ? q.price : 0);
+        const std::uint32_t have = q.pending() ? q.target() : (q.live ? q.price : 0);
         if (have == want) return;
         // A quote better than the touch means the level we joined emptied around us: step back to the real touch.
-        q.pending = true;
         // Saturate: a latency near 2^64 ns (mm_backtest accepts up to 2^64 / 1000 us) wrapped the sum
         // to a time in the past, so the quote went live at once instead of never.
-        q.at = cfg_.latency_ns > UINT64_MAX - ts ? UINT64_MAX : ts + cfg_.latency_ns;
-        q.target = want;
+        // A change still on its way is kept, not overwritten: overwriting pushed its effect back to this
+        // decision's time, so while the touch kept moving faster than the latency, a quote being pulled
+        // stayed live (and could be filled) long after the pull would have reached the exchange.
+        q.sent.push_back({cfg_.latency_ns > UINT64_MAX - ts ? UINT64_MAX : ts + cfg_.latency_ns, want});
         ++s.quote_updates;
     }
 
     // A change we decided on earlier reaches the exchange now. Uses the book as
     // it is just before the current message.
     void apply_due(std::uint64_t ts, const StockBook& b, Quote& q, char side) {
-        if (!q.pending || q.at > ts) return;
-        q.pending = false;
+        if (q.sent.empty() || q.sent.front().at > ts) return;
+        // Every change due by now took effect since this stock's last message, so the book did not change
+        // between them and only the last one is in force.
+        std::uint32_t target = 0;
+        while (!q.sent.empty() && q.sent.front().at <= ts) {
+            target = q.sent.front().target;
+            q.sent.pop_front();
+        }
         q.live = false;
-        if (q.target == 0) return;
+        if (target == 0) return;
         // A buy at or above the current ask would take liquidity: as a post only order it is rejected.
         const std::uint32_t bb = b.best_bid(), ba = b.best_ask();
-        if (side == 'B' ? (ba && q.target >= ba) : (bb && q.target <= bb)) return;
-        const PxLevel* lv = b.side(side).find(q.target);
+        if (side == 'B' ? (ba && target >= ba) : (bb && target <= bb)) return;
+        const PxLevel* lv = b.side(side).find(target);
         q.live = true;
-        q.price = q.target;
+        q.price = target;
         q.remaining = cfg_.lot;
         q.ahead = lv ? lv->total : 0;
         q.join_seq = last_seq_;
