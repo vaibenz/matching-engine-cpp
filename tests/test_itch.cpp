@@ -210,6 +210,7 @@ TEST(itch_builder_applies_partial_cancel_execute_replace_delete) {
     CHECK_EQ(s.best_bid(), 4'000'000u);
     CHECK_EQ(s.bids.best().total, 800u);
     CHECK_EQ(s.bids.size(), 2u);
+    CHECK_EQ(s.messages, 4u);  // the directory is not an order message
 
     w.executed(6, 3, 1, 500, 1);  // the first order at the touch is filled completely
     w.cancel(7, 3, 2, 100);       // the second keeps its place with 200 left
@@ -222,10 +223,12 @@ TEST(itch_builder_applies_partial_cancel_execute_replace_delete) {
     CHECK_EQ(s.bids.size(), 1u);
     CHECK((b.queue(3, 'B', 4'000'000) == std::vector<std::uint64_t>{2, 30}));
     CHECK_EQ(s.bids.best().total, 350u);
+    CHECK_EQ(s.messages, 7u);  // a U is one message, though it removes one order and adds another
 
     w.remove(9, 3, 4);
     feed(b, w);
     CHECK(s.asks.empty());
+    CHECK_EQ(s.messages, 8u);
     CHECK_EQ(b.stats().unknown_ref, 0u);
     CHECK_EQ(b.live_orders(), 2u);
 }

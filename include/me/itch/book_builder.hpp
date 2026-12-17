@@ -351,10 +351,11 @@ private:
         free_ = i;
     }
 
-    // Returns the new order's slab index, or kNone for an add that was skipped. With notify false the
-    // observer is not told (replace() tells it about the whole U once).
+    // Returns the new order's slab index, or kNone for an add that was skipped. With own_message false it
+    // is the second half of a U: replace() tells the observer about the whole U once, and the U was
+    // already counted as one message of its stock when the old order was removed.
     std::uint32_t add(std::uint64_t ts, std::uint16_t locate, std::uint64_t ref, char side, std::uint32_t price,
-                      std::uint32_t shares, bool notify = true) {
+                      std::uint32_t shares, bool own_message = true) {
         check_ref(ref);  // before anything is touched, so a throw leaves the book as it was
         if (side != 'B' && side != 'S') {  // side('X') would quietly file it as an ask
             ++stats_.bad_side;
@@ -373,7 +374,7 @@ private:
             return kNone;
         }
         StockBook& b = book(locate);
-        ++b.messages;
+        if (own_message) ++b.messages;  // a U counted twice here made a stock's count overstate its messages
         const std::uint32_t i = alloc();
         BookOrder& o = orders_[i];
         o = BookOrder{ref, ++seq_, price, shares, kNone, kNone, locate, side};
@@ -385,7 +386,7 @@ private:
         ++lv.count;
         ids_.insert(ref, i);
         stats_.peak_orders = std::max<std::uint64_t>(stats_.peak_orders, ids_.size());
-        if (notify) obs_.on_add(ts, b, o);
+        if (own_message) obs_.on_add(ts, b, o);
         return i;
     }
 

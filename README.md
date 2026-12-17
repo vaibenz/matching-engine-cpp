@@ -74,6 +74,8 @@ The busiest books that day:
 | AMD | 1,999,543 | 32,017,288 | 22.26 |
 | AAPL | 1,791,263 | 9,820,785 | 163.26 |
 
+The messages column was measured when a replace (U) counted as two messages of its stock, one for the order it removes and one for the order it adds. It now counts once, so a rerun prints lower counts for these stocks; the 368,366,634 total always counted each message once.
+
 ### How it's tested
 
 `tests/test_itch.cpp` checks the fields of every message type I write, the framer at every split point (and that it refuses a message too short to hold the 11 byte common header), and hand written scenarios for partial cancels, executions, replaces and deletes. It also replays a synthetic day through `on_batch`, the prefetching path the tools use, in batches of random size, and checks it leaves exactly the books, queues and counters of applying one message at a time. The main test is differential. `SyntheticSession` runs one matching engine per stock and translates its events into ITCH the way an exchange does:
