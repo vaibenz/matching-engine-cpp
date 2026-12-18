@@ -300,6 +300,45 @@ TEST(backtest_huge_latency_never_quotes) {
     CHECK(h.st().fills.empty());
 }
 
+// A quote reaches the exchange as a post only order. If the other side moved
+// onto its price while it was on its way, resting it there would take
+// liquidity, so it is rejected and never goes live. No test reached that
+// check: without it the bid went live at the ask, a book locked by our own
+// quote that no exchange would have accepted.
+// Here the bid side empties after we decide to quote (so both quotes are
+// pulled, but the pull arrives 1 us after the quotes), and a seller posts at
+// 10.00, the price our bid is on its way to. The ask side mirrors it.
+TEST(backtest_a_quote_that_would_take_when_it_arrives_is_rejected) {
+    {
+        Harness h(config());  // 10 us latency
+        std::uint64_t t = kOpen;
+        h.w.add(t, 1, 1, 'B', 100, "TEST", 100'000);
+        h.w.add(t + 1, 1, 2, 'S', 100, "TEST", 100'500);       // two sided: quote 10.00 / 10.05, in at 10 us
+        h.w.remove(t + 2 * us, 1, 1);                           // no bids: pull both, in at 12 us
+        h.w.add(t + 3 * us, 1, 3, 'S', 100, "TEST", 100'000);  // a seller at our bid's price
+        h.w.add(t + 11 * us, 1, 4, 'S', 100, "TEST", 100'600); // the quotes are in by now, the pull is not
+        h.run();
+        CHECK(!h.st().bid.live);  // a bid at 10.00 would have bought from order 3
+        CHECK(h.st().ask.live);   // no bid to take: the ask rests at 10.05
+        CHECK_EQ(h.st().ask.price, 100'500u);
+        CHECK(h.st().fills.empty());
+    }
+    {
+        Harness h(config());
+        std::uint64_t t = kOpen;
+        h.w.add(t, 1, 1, 'B', 100, "TEST", 100'000);
+        h.w.add(t + 1, 1, 2, 'S', 100, "TEST", 100'500);
+        h.w.remove(t + 2 * us, 1, 2);                           // no asks: pull both, in at 12 us
+        h.w.add(t + 3 * us, 1, 3, 'B', 100, "TEST", 100'500);  // a buyer at our ask's price
+        h.w.add(t + 11 * us, 1, 4, 'B', 100, "TEST", 99'900);
+        h.run();
+        CHECK(!h.st().ask.live);  // an ask at 10.05 would have sold to order 3
+        CHECK(h.st().bid.live);
+        CHECK_EQ(h.st().bid.price, 100'000u);
+        CHECK(h.st().fills.empty());
+    }
+}
+
 TEST(backtest_stops_adding_at_the_inventory_limit) {
     MmConfig c = config();
     c.max_inventory = 200;
