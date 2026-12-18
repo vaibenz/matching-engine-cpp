@@ -384,6 +384,35 @@ TEST(backtest_stops_selling_at_the_short_inventory_limit) {
     CHECK_EQ(h.st().fills.size(), 2u);
 }
 
+// The P&L columns mm_backtest prints. Every other test runs with no rebate, so
+// the rebate and net pnl columns were never checked. One lot bought at 10.00 and
+// sold at 10.05 earns the 5 cent spread on 100 shares, $5.00, plus the rebate on
+// both fills, 200 shares at $0.0020, $0.40, and leaves no inventory to mark.
+TEST(backtest_round_trip_pnl_is_the_spread_plus_the_rebate_on_every_share) {
+    MmConfig c = config();
+    c.rebate_per_share = 0.0020;
+    Harness h(c);
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'B', 500, "TEST", 100'000);
+    h.w.add(t + 1, 1, 2, 'B', 300, "TEST", 99'900);
+    h.w.add(t + 2, 1, 3, 'S', 500, "TEST", 100'500);
+    h.w.add(t + 3, 1, 4, 'S', 300, "TEST", 100'600);
+    h.run();
+    h.w.executed(t + 100 * us, 1, 1, 500, 1);  // the bid level goes and the next one trades: we buy 100 at 10.00
+    h.w.executed(t + 101 * us, 1, 2, 10, 2);
+    h.w.executed(t + 200 * us, 1, 3, 500, 3);  // the ask level goes and the next one up trades: we sell 100 at 10.05
+    h.w.executed(t + 201 * us, 1, 4, 10, 4);
+    h.run();
+    CHECK_EQ(h.st().inventory, 0);
+    CHECK_EQ(h.st().fills.size(), 2u);
+    const auto s = h.b.observer().summary(h.st());
+    CHECK_EQ(s.fills, 2u);
+    CHECK_EQ(s.shares, 200u);
+    CHECK(std::fabs(s.spread_pnl - 5.0) < 1e-9);
+    CHECK(std::fabs(s.rebates - 0.40) < 1e-9);
+    CHECK(std::fabs(s.net_pnl - 5.40) < 1e-9);
+}
+
 // A sale is adverse when the price then rises: we sold 100 at 10.02 and the mid
 // moves to 10.06, so the markout is 4 cents a share against us, and the short
 // position marked at that mid shows the same $4 loss.
