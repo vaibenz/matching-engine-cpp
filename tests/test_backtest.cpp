@@ -384,6 +384,64 @@ TEST(backtest_stops_selling_at_the_short_inventory_limit) {
     CHECK_EQ(h.st().fills.size(), 2u);
 }
 
+// The limit holds while a quote is being moved. The bid at 10.00 is live when the
+// touch drops to 9.99, and a sweep through 10.00 then fills it: 100 shares, the
+// whole limit. A move to 9.99 used to be sent first (in at 300 us), so it landed
+// after the fill and the next sweep filled it too, 200 shares long at a limit of
+// 100. Counting what the live quote can still fill, the bid is pulled instead of
+// moved, so nothing more can be bought. The second case moves a bid that is
+// still on its way, which can land and fill a whole lot just the same.
+TEST(backtest_a_quote_filled_while_being_moved_does_not_pass_the_limit) {
+    {
+        MmConfig c = config();
+        c.max_inventory = 100;
+        c.latency_ns = 100 * us;
+        Harness h(c);
+        std::uint64_t t = kOpen;
+        h.w.add(t, 1, 1, 'S', 100, "TEST", 100'500);
+        h.w.add(t + 1, 1, 2, 'B', 100, "TEST", 100'000);  // we bid 10.00, live at 100 us, behind order 2
+        h.w.add(t + 2, 1, 3, 'B', 100, "TEST", 99'900);
+        h.w.add(t + 3, 1, 4, 'B', 100, "TEST", 99'800);
+        h.run();
+        h.w.executed(t + 200 * us, 1, 2, 100, 1);  // 10.00 is down to our bid: the touch is 9.99
+        h.run();
+        CHECK(h.st().bid.live);
+        CHECK_EQ(h.st().bid.price, 100'000u);
+        CHECK(h.st().bid.pending());
+        CHECK_EQ(h.st().bid.target(), 0u);         // a move could fill a lot on top of the live one: pulled instead
+
+        h.w.executed(t + 210 * us, 1, 3, 50, 2);   // a sweep through 10.00 fills our bid: at the limit
+        h.w.executed(t + 305 * us, 1, 3, 50, 3);
+        h.w.executed(t + 306 * us, 1, 4, 10, 4);   // and another through 9.99
+        h.run();
+        CHECK_EQ(h.st().inventory, 100);
+        CHECK_EQ(h.st().max_abs_inventory, 100);
+        CHECK_EQ(h.st().fills.size(), 1u);
+    }
+    {
+        MmConfig c = config();
+        c.max_inventory = 100;
+        c.latency_ns = 100 * us;
+        Harness h(c);
+        std::uint64_t t = kOpen;
+        h.w.add(t, 1, 1, 'S', 100, "TEST", 100'500);
+        h.w.add(t + 1, 1, 2, 'B', 100, "TEST", 100'000);  // we bid 10.00, in at 100 us
+        h.w.add(t + 2, 1, 3, 'B', 100, "TEST", 99'900);
+        h.w.add(t + 3, 1, 4, 'B', 100, "TEST", 99'800);
+        h.w.remove(t + 10 * us, 1, 2);                     // the touch drops to 9.99 before our bid is in
+        h.run();
+        CHECK(!h.st().bid.live);
+        CHECK_EQ(h.st().bid.target(), 0u);                 // the bid on its way could fill a lot: pulled, not moved
+
+        h.w.executed(t + 105 * us, 1, 3, 50, 1);           // our 10.00 bid is in, and a sweep through it fills it
+        h.w.executed(t + 115 * us, 1, 4, 10, 2);           // another sweep, through 9.99
+        h.run();
+        CHECK_EQ(h.st().inventory, 100);
+        CHECK_EQ(h.st().max_abs_inventory, 100);
+        CHECK_EQ(h.st().fills.size(), 1u);
+    }
+}
+
 // The P&L columns mm_backtest prints. Every other test runs with no rebate, so
 // the rebate and net pnl columns were never checked. One lot bought at 10.00 and
 // sold at 10.05 earns the 5 cent spread on 100 shares, $5.00, plus the rebate on

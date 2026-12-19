@@ -271,12 +271,20 @@ private:
     void steer(std::uint64_t ts, State& s, Quote& q, char side, std::uint32_t bb, std::uint32_t ba) {
         std::uint32_t want = 0;
         const bool book_ok = bb && ba && ba > bb && trading(ts);
-        if (book_ok) {
-            const bool room = side == 'B' ? s.inventory + static_cast<std::int64_t>(cfg_.lot) <= cfg_.max_inventory
-                                          : s.inventory - static_cast<std::int64_t>(cfg_.lot) >= -cfg_.max_inventory;
-            if (room) want = side == 'B' ? bb : ba;
-        }
         const std::uint32_t have = q.pending() ? q.target() : (q.live ? q.price : 0);
+        if (book_ok) {
+            const std::int64_t lot = cfg_.lot;
+            const std::int64_t position = side == 'B' ? s.inventory : -s.inventory;  // toward this side's limit
+            if (position + lot <= cfg_.max_inventory) want = side == 'B' ? bb : ba;
+            // A new quote lands only after the latency, and until then the live quote and every quote still on
+            // its way can fill, each for what it has left or a whole lot. Checking only the inventory let a
+            // quote filled while being moved be followed by the moved one: 200 shares bought at a 100 limit.
+            if (want != 0 && want != have) {
+                std::int64_t exposure = q.live ? static_cast<std::int64_t>(q.remaining) : 0;
+                for (const Quote::Change& c : q.sent) exposure += c.target ? lot : 0;
+                if (position + exposure + lot > cfg_.max_inventory) want = 0;
+            }
+        }
         if (have == want) return;
         // A quote better than the touch means the level we joined emptied around us: step back to the real touch.
         // Saturate: a latency near 2^64 ns (mm_backtest accepts up to 2^64 / 1000 us) wrapped the sum
