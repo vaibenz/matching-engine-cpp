@@ -502,6 +502,38 @@ TEST(backtest_markout_of_a_sale_measures_adverse_selection) {
     CHECK(std::fabs(s.markout[1] - (-0.04)) < 1e-9);
 }
 
+// Before start_ns (09:30) the strategy does not quote, however two sided the
+// pre-market book is, and a pre-market mid is not one it marks with. Every other
+// test starts at the open, so quoting from the first two sided book of the day
+// (Nasdaq's pre-market opens at 04:00) passed them all: here it bought 30 shares
+// a minute before the open from an order that arrived behind it.
+TEST(backtest_does_not_quote_before_the_start_time) {
+    Harness h(config());
+    std::uint64_t t = kOpen - 60'000'000 * us;  // 09:29:00
+    h.w.add(t, 1, 1, 'B', 100, "TEST", 100'000);
+    h.w.add(t + 1, 1, 2, 'S', 100, "TEST", 100'500);           // two sided, but before the open
+    h.w.add(t + 100 * us, 1, 3, 'B', 100, "TEST", 100'000);
+    h.w.executed(t + 200 * us, 1, 1, 100, 1);
+    h.w.executed(t + 201 * us, 1, 3, 30, 2);                  // would have reached a bid behind order 1
+    h.run();
+    CHECK(!h.st().bid.live);
+    CHECK(!h.st().bid.pending());
+    CHECK(!h.st().ask.live);
+    CHECK(!h.st().ask.pending());
+    CHECK_EQ(h.st().quote_updates, 0u);
+    CHECK(h.st().fills.empty());
+    CHECK_EQ(h.st().inventory, 0);
+    CHECK_EQ(h.st().last_mid2, 0u);
+
+    h.w.add(kOpen, 1, 4, 'S', 100, "TEST", 100'600);           // the first message from the open on: quote
+    h.run();
+    CHECK(h.st().bid.pending());
+    CHECK_EQ(h.st().bid.target(), 100'000u);
+    CHECK(h.st().ask.pending());
+    CHECK_EQ(h.st().ask.target(), 100'500u);
+    CHECK_EQ(h.st().last_mid2, std::uint64_t{100'000 + 100'500});
+}
+
 // At stop_ns the strategy pulls its quotes, so nothing after the stop can fill
 // it, and the mid used to mark the inventory is the last one seen before the stop.
 TEST(backtest_pulls_quotes_at_the_stop_time) {
