@@ -128,6 +128,44 @@ TEST(backtest_the_order_that_joined_just_before_us_is_ahead_of_us) {
     CHECK_EQ(h.st().inventory, 40);
 }
 
+// A quote filled in full is gone from the exchange, so the strategy must post a
+// new lot at the same touch, at the back of the queue. Every fill test either left
+// the quote partly filled or ended there, so a fill that never marked a fully
+// filled quote as no longer live passed them all: the empty quote still looked
+// like it was resting at the touch, and the side never quoted again until the
+// touch moved.
+TEST(backtest_a_fully_filled_quote_is_posted_again_at_the_same_touch) {
+    Harness h(config());
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'B', 100, "TEST", 100'000);
+    h.w.add(t + 1, 1, 2, 'S', 100, "TEST", 100'500);          // two sided: we decide to quote
+    h.w.add(t + 100 * us, 1, 3, 'B', 300, "TEST", 100'000);   // our bid is live by now: behind us
+    h.w.remove(t + 200 * us, 1, 1);                           // nothing ahead of us
+    h.run();
+    CHECK(h.st().bid.live);
+    CHECK_EQ(h.st().bid.ahead, 0u);
+    const std::uint64_t updates = h.st().quote_updates;
+
+    h.w.executed(t + 300 * us, 1, 3, 150, 1);  // reaches order 3: our whole lot goes first
+    h.run();
+    CHECK_EQ(h.st().inventory, 100);
+    CHECK(!h.st().bid.live);
+    CHECK(h.st().bid.pending());               // a new lot is on its way to the same touch
+    CHECK_EQ(h.st().bid.target(), 100'000u);
+    CHECK_EQ(h.st().quote_updates, updates + 1);
+
+    h.w.add(t + 400 * us, 1, 4, 'S', 100, "TEST", 100'500);  // the new lot is live by now
+    h.run();
+    CHECK(h.st().bid.live);
+    CHECK_EQ(h.st().bid.remaining, 100u);
+    CHECK_EQ(h.st().bid.ahead, 150u);          // what is left of order 3 is ahead of it
+
+    h.w.executed(t + 500 * us, 1, 3, 150, 2);  // order 3 goes: still nothing behind us to reach
+    h.run();
+    CHECK_EQ(h.st().inventory, 100);
+    CHECK_EQ(h.st().bid.ahead, 0u);
+}
+
 // A U is one change to the book, not a delete and then an add. Order 1 is alone
 // at the bid, ahead of us, and is replaced at the same price. Taken in two
 // halves, the bid level emptied in between, so the quote was steered away and
