@@ -100,6 +100,34 @@ TEST(backtest_only_orders_ahead_of_us_move_us_up_the_queue) {
     CHECK_EQ(h.st().bid.remaining, 70u);
 }
 
+// The last order to join our level before our quote reaches the exchange is ahead
+// of us too: its sequence number is the quote's join_seq itself, so it is matched
+// by the "<=" and not by a "<". Every other test had an ask as the last add before
+// the quote went live, so a "<" passed them all and a cancel of that bid left its
+// shares counted ahead of us for the rest of the quote's life.
+TEST(backtest_the_order_that_joined_just_before_us_is_ahead_of_us) {
+    Harness h(config());
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'B', 100, "TEST", 100'000);
+    h.w.add(t + 1, 1, 2, 'S', 100, "TEST", 100'500);          // two sided: we decide to quote
+    h.w.add(t + 2, 1, 3, 'B', 100, "TEST", 100'000);          // joins while our quote is on its way
+    h.w.add(t + 100 * us, 1, 4, 'S', 100, "TEST", 100'500);   // our quote went live just before this
+    h.run();
+    CHECK(h.st().bid.live);
+    CHECK_EQ(h.st().bid.ahead, 200u);  // orders 1 and 3
+
+    h.w.remove(t + 200 * us, 1, 3);    // the order that joined last before us leaves
+    h.run();
+    CHECK_EQ(h.st().bid.ahead, 100u);
+
+    h.w.add(t + 300 * us, 1, 5, 'B', 100, "TEST", 100'000);   // behind us
+    h.w.remove(t + 400 * us, 1, 1);                           // the last order ahead of us leaves
+    h.w.executed(t + 500 * us, 1, 5, 40, 1);                  // so the aggressor would have hit us first
+    h.run();
+    CHECK_EQ(h.st().bid.ahead, 0u);
+    CHECK_EQ(h.st().inventory, 40);
+}
+
 // A U is one change to the book, not a delete and then an add. Order 1 is alone
 // at the bid, ahead of us, and is replaced at the same price. Taken in two
 // halves, the bid level emptied in between, so the quote was steered away and
