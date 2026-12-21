@@ -136,6 +136,40 @@ TEST(quantity_above_the_cap_is_rejected) {
     CHECK(f.book.check_invariants());
 }
 
+// depth(side, n) is the best n levels, best first. Every other caller asks for 1,000,000 levels, more
+// than any test book holds, so a walk that stopped one level late (or, in MapBook, checked the count
+// after taking a level) passed them all and gave n + 1 levels, one even for n = 0. The asks are spread
+// past a 4,096 tick bitmap summary word so the ladder's walk has to cross one.
+TEST(depth_returns_only_the_best_n_levels) {
+    auto check = [](auto& b) {
+        b.submit(1, Side::Buy, OrderType::Limit, 100, 3);
+        b.submit(2, Side::Buy, OrderType::Limit, 100, 4);
+        b.submit(3, Side::Buy, OrderType::Limit, 98, 5);
+        b.submit(4, Side::Buy, OrderType::Limit, 5, 6);
+        b.submit(5, Side::Sell, OrderType::Limit, 9'000, 7);
+        b.submit(6, Side::Sell, OrderType::Limit, 101, 8);
+        b.submit(7, Side::Sell, OrderType::Limit, 4'500, 9);
+        auto same = [](const std::vector<LevelInfo>& got, std::vector<LevelInfo> want) {
+            if (got.size() != want.size()) return false;
+            for (std::size_t i = 0; i < got.size(); ++i)
+                if (got[i].price != want[i].price || got[i].qty != want[i].qty || got[i].orders != want[i].orders)
+                    return false;
+            return true;
+        };
+        CHECK(b.depth(Side::Buy, 0).empty());
+        CHECK(b.depth(Side::Sell, 0).empty());
+        CHECK(same(b.depth(Side::Buy, 1), {{100, 7, 2}}));
+        CHECK(same(b.depth(Side::Buy, 2), {{100, 7, 2}, {98, 5, 1}}));
+        CHECK(same(b.depth(Side::Sell, 2), {{101, 8, 1}, {4'500, 9, 1}}));
+        CHECK(same(b.depth(Side::Buy, 3), {{100, 7, 2}, {98, 5, 1}, {5, 6, 1}}));
+        CHECK(same(b.depth(Side::Sell, 10), {{101, 8, 1}, {4'500, 9, 1}, {9'000, 7, 1}}));
+    };
+    OrderBook<> ladder(10'000);
+    check(ladder);
+    MapBook<> map(10'000);
+    check(map);
+}
+
 // A book sized for zero orders must still work (its id map used to hash with
 // an undefined 64 bit shift).
 TEST(book_with_zero_expected_orders) {
