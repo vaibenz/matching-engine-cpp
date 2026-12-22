@@ -626,6 +626,54 @@ TEST(backtest_pulls_quotes_at_the_stop_time) {
     CHECK_EQ(h.st().last_mid2, std::uint64_t{100'000 + 100'500});  // not the 10.04 ask seen after the stop
 }
 
+// A locked book (bid at the ask) has no spread to quote and no mid to mark with.
+// The feed can show one, for instance while a halted stock collects orders it
+// does not trade, so the strategy pulls both quotes, keeps the last mid of a two
+// sided book for marking the inventory, and leaves a fill unmarked until the
+// book is two sided again.
+// Every other feed kept the ask above the bid, so an "ask >= bid" in place of
+// "ask > bid" passed them all: it moved the bid onto the ask, marked the 100 ms
+// markout at the locked price and marked the inventory there too.
+TEST(backtest_a_locked_book_is_not_quoted_or_marked) {
+    Harness h(config());
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'B', 100, "TEST", 100'000);
+    h.w.add(t + 1, 1, 2, 'S', 100, "TEST", 100'500);          // two sided: quote 10.00 / 10.05
+    h.w.add(t + 50 * us, 1, 3, 'B', 100, "TEST", 100'000);    // behind us
+    h.w.executed(t + 100 * us, 1, 1, 100, 1);                 // nothing ahead of us now
+    h.w.executed(t + 101 * us, 1, 3, 60, 2);                  // we buy 60 at 10.00
+    h.run();
+    CHECK_EQ(h.st().inventory, 60);
+    CHECK_EQ(h.st().last_mid2, std::uint64_t{100'000 + 100'500});
+    const std::uint64_t updates = h.st().quote_updates;
+
+    h.w.add(t + 200 * us, 1, 4, 'B', 100, "TEST", 100'500);   // a bid at the ask: the book is locked
+    h.run();
+    CHECK(h.st().bid.pending());
+    CHECK_EQ(h.st().bid.target(), 0u);                        // both quotes are pulled
+    CHECK(h.st().ask.pending());
+    CHECK_EQ(h.st().ask.target(), 0u);
+    CHECK_EQ(h.st().quote_updates, updates + 2);
+    CHECK_EQ(h.st().last_mid2, std::uint64_t{100'000 + 100'500});  // not 10.05, the locked price
+
+    h.w.add(t + 200'000 * us, 1, 5, 'S', 100, "TEST", 100'600);    // 100 ms after the fill, still locked
+    h.run();
+    CHECK(!h.st().bid.live);
+    CHECK(!h.st().ask.live);
+    CHECK_EQ(h.st().fills.at(0).marked, 0);                   // no mid to mark the fill with yet
+
+    h.w.remove(t + 300'000 * us, 1, 4);                       // two sided again: 10.00 / 10.05
+    h.w.add(t + 400'000 * us, 1, 6, 'B', 100, "TEST", 99'900);
+    h.run();
+    const auto& f = h.st().fills.at(0);
+    CHECK_EQ(f.marked, 1);
+    CHECK(std::fabs(f.markout[0] - 0.025) < 1e-9);            // mid 10.025 against the 10.00 we paid
+    CHECK(h.st().bid.live);                                   // and quoting again
+    CHECK_EQ(h.st().bid.price, 100'000u);
+    const auto s = h.b.observer().summary(h.st());
+    CHECK(std::fabs(s.spread_pnl - 60 * 0.025) < 1e-9);       // 60 shares marked at that mid
+}
+
 TEST(backtest_markout_measures_adverse_selection) {
     Harness h(config());
     std::uint64_t t = kOpen;
