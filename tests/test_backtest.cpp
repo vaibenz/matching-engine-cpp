@@ -768,6 +768,42 @@ TEST(backtest_names_requested_symbols_that_never_traded) {
     CHECK((b.observer().not_seen() == std::vector<std::string>{"QUIET", "aapl"}));
 }
 
+// mm_backtest rebuilds every stock on the day but quotes only the --symbols, so on
+// a real day thousands of stocks are seen and ignored. Every other test's feed
+// had only stocks that were asked for, so a stock not asked for never reached
+// the strategy. OTHER mirrors TEST's book and then trades through the price of
+// our bid: it gets no row and no quote, and none of it may move our quote, our
+// place in the queue or our inventory.
+TEST(backtest_a_stock_not_asked_for_is_not_quoted_and_does_not_touch_our_quotes) {
+    Harness h(config());  // quotes TEST only
+    h.w.stock_directory(2, 2, "OTHER");
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'B', 100, "TEST", 100'000);
+    h.w.add(t + 1, 1, 2, 'S', 100, "TEST", 100'500);           // two sided: quote 10.00 / 10.05
+    h.w.add(t + 2, 2, 11, 'B', 200, "OTHER", 100'000);
+    h.w.add(t + 3, 2, 12, 'S', 100, "OTHER", 100'500);
+    h.w.add(t + 100 * us, 1, 3, 'S', 100, "TEST", 100'600);    // our quotes are live by now
+    h.run();
+    CHECK(h.st().bid.live);
+    CHECK_EQ(h.st().bid.ahead, 100u);
+    const std::uint64_t updates = h.st().quote_updates;
+
+    h.w.executed(t + 200 * us, 2, 11, 200, 1);                 // OTHER's bid at our price goes...
+    h.w.add(t + 201 * us, 2, 13, 'B', 100, "OTHER", 99'900);
+    h.w.executed(t + 202 * us, 2, 13, 50, 2);                  // ...and the trade goes on below it
+    h.w.remove(t + 203 * us, 2, 12);
+    h.run();
+    CHECK_EQ(h.b.observer().states().size(), std::size_t{1});
+    CHECK(h.st().symbol == "TEST");
+    CHECK(h.b.observer().not_seen().empty());
+    CHECK(h.st().fills.empty());
+    CHECK_EQ(h.st().inventory, 0);
+    CHECK(h.st().bid.live);
+    CHECK(!h.st().bid.pending());
+    CHECK_EQ(h.st().bid.ahead, 100u);
+    CHECK_EQ(h.st().quote_updates, updates);
+}
+
 // "AAPL, MSFT" used to ask for " MSFT", which no stock is called, so the day was
 // replayed and the row was simply missing. Spaces around a name now go, and a
 // name that still cannot match a stock is refused before anything is read.
