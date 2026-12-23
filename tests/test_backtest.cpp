@@ -539,6 +539,44 @@ TEST(backtest_a_quote_filled_while_being_moved_does_not_pass_the_limit) {
     }
 }
 
+// The other side of that limit check: a quote that is partly filled can only
+// fill what it has left, so that, not a whole lot, is what counts against the
+// limit when it is moved. At a limit of 200 the bid has bought 50 of its 100
+// shares when a better bid appears. Its last 50 plus a moved lot of 100 can take
+// us to 200 at most, so it is moved. Every other test of the check had a whole
+// lot still live or one far from the limit, so counting the live quote as a full
+// lot passed them all and pulled this bid instead, leaving it out of the book
+// with room for a lot.
+TEST(backtest_a_partly_filled_quote_counts_only_what_is_left_when_moved) {
+    MmConfig c = config();
+    c.max_inventory = 200;
+    Harness h(c);  // 10 us latency
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'B', 100, "TEST", 100'000);
+    h.w.add(t + 1, 1, 2, 'S', 100, "TEST", 100'500);           // two sided: we decide to quote
+    h.w.add(t + 100 * us, 1, 3, 'B', 100, "TEST", 100'000);    // quotes live by now; order 3 is behind us
+    h.w.remove(t + 200 * us, 1, 1);                            // we are at the front
+    h.w.executed(t + 210 * us, 1, 3, 50, 1);                   // it would have hit us: we buy 50
+    h.run();
+    CHECK_EQ(h.st().inventory, 50);
+    CHECK(h.st().bid.live);
+    CHECK_EQ(h.st().bid.remaining, 50u);
+
+    h.w.add(t + 300 * us, 1, 4, 'B', 100, "TEST", 100'100);    // a better bid: 50 + 50 + 100 fits in 200
+    h.run();
+    CHECK(h.st().bid.pending());
+    CHECK_EQ(h.st().bid.target(), 100'100u);
+
+    h.w.add(t + 400 * us, 1, 5, 'S', 100, "TEST", 100'600);    // the move is in
+    h.run();
+    CHECK(h.st().bid.live);
+    CHECK_EQ(h.st().bid.price, 100'100u);
+    CHECK_EQ(h.st().bid.remaining, 100u);
+    CHECK_EQ(h.st().bid.ahead, 100u);
+    CHECK_EQ(h.st().inventory, 50);
+    CHECK_EQ(h.st().max_abs_inventory, 50);
+}
+
 // The P&L columns mm_backtest prints. Every other test runs with no rebate, so
 // the rebate and net pnl columns were never checked. One lot bought at 10.00 and
 // sold at 10.05 earns the 5 cent spread on 100 shares, $5.00, plus the rebate on
