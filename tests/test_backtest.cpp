@@ -346,6 +346,37 @@ TEST(backtest_a_later_decision_does_not_delay_a_pull_on_its_way) {
     CHECK_EQ(h.st().bid.ahead, 50u);
 }
 
+// Several changes can reach the exchange between two messages of a stock, and
+// then the last one decided is the one in force. Here a better bid appears and
+// goes again within the latency, so the bid is moved up to 10.01 (in at 210 us)
+// and back to 10.00 (in at 215 us), and the next message, at 300 us, is an
+// execution of order 1 at 10.00. Our bid is back at 10.00 behind orders 1 and 3
+// by then, so that only moves it up the queue. No test had two changes due at
+// once, so applying the first of them passed every test: the bid sat alone at
+// 10.01, a price nobody was bidding, and the execution at 10.00 read as a trade
+// through it and bought a whole lot.
+TEST(backtest_the_last_of_several_changes_due_at_once_is_in_force) {
+    Harness h(config());  // 10 us latency
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'B', 100, "TEST", 100'000);
+    h.w.add(t + 1, 1, 2, 'S', 100, "TEST", 100'500);           // two sided: we decide to quote
+    h.w.add(t + 100 * us, 1, 3, 'B', 100, "TEST", 100'000);    // quotes live by now; order 3 is behind us
+    h.w.add(t + 200 * us, 1, 4, 'B', 100, "TEST", 100'100);    // a better bid: move up to 10.01
+    h.w.remove(t + 205 * us, 1, 4);                            // and it is gone: back to 10.00
+    h.run();
+    CHECK_EQ(h.st().bid.sent.size(), 2u);
+    CHECK_EQ(h.st().bid.target(), 100'000u);
+
+    h.w.executed(t + 300 * us, 1, 1, 100, 1);                  // both changes are in; order 1, ahead of us, trades
+    h.run();
+    auto& bid = h.st().bid;
+    CHECK(bid.live);
+    CHECK_EQ(bid.price, 100'000u);
+    CHECK_EQ(bid.ahead, 100u);                                  // orders 1 and 3 were ahead: we went to the back
+    CHECK_EQ(h.st().inventory, 0);
+    CHECK(h.st().fills.empty());
+}
+
 // A latency so long the change never reaches the exchange must mean exactly
 // that. ts + latency used to wrap past 2^64 to a time in the past, so the
 // quote went live on the next message, as if there were no latency at all.
