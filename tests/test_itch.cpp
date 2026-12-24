@@ -634,6 +634,11 @@ TEST(itch_differential_against_the_matching_engine) {
         CHECK_EQ(builder.stats().unknown_ref, 0u);
         CHECK_EQ(builder.stats().overfill, 0u);
         CHECK_EQ(builder.stats().duplicate_ref, 0u);
+        // The builder skips a message for no shares, at price 0 or with a bad side, so the books still match
+        // the engine's; only these counts, which itch_replay --strict fails on, show the feed was not clean.
+        CHECK_EQ(builder.stats().zero_shares, 0u);
+        CHECK_EQ(builder.stats().zero_price, 0u);
+        CHECK_EQ(builder.stats().bad_side, 0u);
         CHECK(builder.stats().by_type['U'] > 1000);
         CHECK(builder.stats().by_type['X'] > 1000);
         CHECK(builder.stats().by_type['C'] > 1000);

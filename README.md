@@ -89,7 +89,7 @@ The messages column was measured when a replace (U) counted as two messages of i
 | price change that doesn't trade | `U` with a new reference |
 | price change that trades | `D`, then `E` per maker, then `A` for any remainder |
 
-The builder sees only the feed. After every message batch, the stock that changed must match its engine: every level, quantity and order count, and the queue order of the top levels (the full queue every 16 steps). That runs for 3 seeds × 60,000 commands over 40 stocks. To check the test itself, I planted two bugs in the builder (ignoring partial cancels, and adding orders to the front of the queue), and each was caught within 70 commands.
+The builder sees only the feed. After every message batch, the stock that changed must match its engine: every level, quantity and order count, and the queue order of the top levels (the full queue every 16 steps). That runs for 3 seeds × 60,000 commands over 40 stocks, and the feed must have none of the anomalies `--strict` fails on, since the builder skips a message for no shares and the books would still match. To check the test itself, I planted two bugs in the builder (ignoring partial cancels, and adding orders to the front of the queue), and each was caught within 70 commands.
 
 ## Market making backtest
 
