@@ -577,6 +577,36 @@ TEST(backtest_a_partly_filled_quote_counts_only_what_is_left_when_moved) {
     CHECK_EQ(h.st().max_abs_inventory, 50);
 }
 
+// A pull on its way can fill nothing, so it does not count against the limit when
+// the quote is sent again: at a limit of 200 the live bid (100) and a new lot (100)
+// fit. The ask goes and comes back within the latency, so the bid is pulled and
+// sent again before the pull lands, and both land before a sweep through 10.00.
+// No test had a pull still on its way when a side was quoted again, so counting
+// it as a lot passed them all and kept the bid out until the pull had landed:
+// the sweep missed it.
+TEST(backtest_a_pull_on_its_way_does_not_count_toward_the_limit) {
+    MmConfig c = config();
+    c.max_inventory = 200;
+    c.latency_ns = 100 * us;
+    Harness h(c);
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'B', 100, "TEST", 100'000);
+    h.w.add(t + 1, 1, 2, 'S', 100, "TEST", 100'500);           // two sided: we decide to quote
+    h.w.add(t + 150 * us, 1, 3, 'B', 100, "TEST", 99'900);     // quotes live by now
+    h.w.remove(t + 200 * us, 1, 2);                            // no ask: both quotes pulled
+    h.w.add(t + 210 * us, 1, 4, 'S', 100, "TEST", 100'500);    // the ask is back before the pulls land
+    h.run();
+    CHECK(h.st().bid.live);
+    CHECK_EQ(h.st().bid.sent.size(), 2u);
+    CHECK_EQ(h.st().bid.target(), 100'000u);                   // 0 + 100 live + 100 new fits in 200
+
+    h.w.executed(t + 320 * us, 1, 1, 100, 1);                  // pull and new bid are in: we are behind order 1
+    h.w.executed(t + 330 * us, 1, 3, 10, 2);                   // a sweep through 10.00 fills us
+    h.run();
+    CHECK_EQ(h.st().inventory, 100);
+    CHECK_EQ(h.st().fills.size(), 1u);
+}
+
 // The P&L columns mm_backtest prints. Every other test runs with no rebate, so
 // the rebate and net pnl columns were never checked. One lot bought at 10.00 and
 // sold at 10.05 earns the 5 cent spread on 100 shares, $5.00, plus the rebate on
