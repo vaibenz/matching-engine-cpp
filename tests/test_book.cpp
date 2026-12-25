@@ -170,6 +170,30 @@ TEST(depth_returns_only_the_best_n_levels) {
     check(map);
 }
 
+// quantity_at and queue_at take any price, and one off the ladder is simply not a level: 0 and nothing.
+// Every caller asked about a price an order had rested at, so dropping their valid_price guard passed
+// every test, and a query for price 0, -1 or max_price + 1 read outside the ladder (std::vector index
+// -1 is 2^64 - 1) instead of answering. Orders rest on the first and last tick, next to those prices.
+TEST(queries_for_a_price_off_the_ladder_answer_nothing) {
+    Fixture f;
+    f.book.submit(1, Side::Buy, OrderType::Limit, 1, 3);
+    f.book.submit(2, Side::Sell, OrderType::Limit, 1000, 4);
+    f.log.clear();
+    for (Side s : {Side::Buy, Side::Sell}) {
+        for (Price p : {Price{0}, Price{-1}, Price{1001}, std::numeric_limits<Price>::max(),
+                        std::numeric_limits<Price>::min()}) {
+            CHECK_EQ(f.book.quantity_at(s, p), 0);
+            CHECK(f.book.queue_at(s, p).empty());
+        }
+    }
+    CHECK_EQ(f.book.quantity_at(Side::Buy, 1), 3);  // the ends of the ladder themselves still answer
+    CHECK_EQ(f.book.quantity_at(Side::Sell, 1000), 4);
+    CHECK((f.book.queue_at(Side::Buy, 1) == std::vector<OrderId>{1}));
+    CHECK((f.book.queue_at(Side::Sell, 1000) == std::vector<OrderId>{2}));
+    CHECK(f.log.empty());  // a query is not an event
+    CHECK(f.book.check_invariants());
+}
+
 // A book sized for zero orders must still work (its id map used to hash with
 // an undefined 64 bit shift).
 TEST(book_with_zero_expected_orders) {
