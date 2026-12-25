@@ -1,7 +1,8 @@
 // Replays a Nasdaq TotalView-ITCH 5.0 day file and rebuilds every stock's
 // book, order by order.
 //
-//   itch_replay <file>[.gz] [--top N] [--parse-only] [--strict]
+//   itch_replay <file>[.gz] [--top N] [--no-prefetch] [--strict]
+//   itch_replay <file>[.gz] --parse-only            time framing and parsing alone
 //   itch_replay --synthetic <messages> <out file>   write a synthetic session
 //
 // Nasdaq publishes sample days at https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/
@@ -52,7 +53,8 @@ int synthetic(std::uint64_t target, const std::string& out) {
 }
 
 const char* kUsage =
-    "usage: itch_replay <file>[.gz] [--top N] [--parse-only] [--no-prefetch] [--strict]\n"
+    "usage: itch_replay <file>[.gz] [--top N] [--no-prefetch] [--strict]\n"
+    "       itch_replay <file>[.gz] --parse-only\n"
     "       itch_replay --synthetic <messages> <out file>\n";
 
 // A whole number in [lo, hi], nothing else: std::stoi threw out of main on "--top x",
@@ -110,8 +112,13 @@ int main(int argc, char** argv) try {
         }
     }
 
-    // --parse-only builds no books, so there would be nothing for --strict to check.
+    // --parse-only builds no books, so there would be nothing for --strict to check, no table for --top to
+    // size and no rebuild for --no-prefetch to slow down. The last two used to be ignored without a word, so
+    // "--parse-only --no-prefetch", run to time parsing without prefetching, timed the same thing as without it.
     if (strict && parse_only) return usage_error("--strict checks the rebuilt books, which --parse-only skips");
+    if (top_given && parse_only) return usage_error("--top sizes the table of rebuilt books, which --parse-only skips");
+    if (no_prefetch && parse_only)
+        return usage_error("--no-prefetch changes how the books are rebuilt, which --parse-only skips");
 
     std::uint64_t bytes = 0;
     if (parse_only) {
