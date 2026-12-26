@@ -36,6 +36,13 @@ inline constexpr Price kMaxPrice = 1 << 15;
 // stream from the one the trade counts are quoted for. Now the count must be a
 // positive whole number and the seed a whole number (any 64 bit value, as
 // java.util.Random takes a long). Returns "" or why the arguments were refused.
+// The count is also capped at kMaxCommands: generate() picks a live order with
+// next_int(int32 size of its id list), which wraps past 2^31 - 1 ids, and a
+// count like 2^64 - 1 (what "-5" used to become) or a few zeros too many made
+// generate() throw std::length_error or std::bad_alloc out of main, so both
+// tools aborted with a core dump instead of a usage message.
+inline constexpr std::size_t kMaxCommands = 2'147'483'647;
+
 inline std::string parse_args(int argc, char** argv, std::size_t& n, std::int64_t& seed) {
     n = 2'000'000;
     seed = 42;
@@ -47,6 +54,8 @@ inline std::string parse_args(int argc, char** argv, std::size_t& n, std::int64_
     };
     if (argc > 1 && (!whole(argv[1], n) || n == 0))
         return std::string("the command count must be a positive whole number, not ") + argv[1];
+    if (n > kMaxCommands)
+        return std::string("the command count must be at most 2147483647, not ") + argv[1];
     if (argc > 2 && !whole(argv[2], seed)) return std::string("the seed must be a whole number, not ") + argv[2];
     return "";
 }

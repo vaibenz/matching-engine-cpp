@@ -3,7 +3,10 @@
 // port of java.util.Random; that is what the readme's matching trade count
 // for seed 42 rests on, and nothing else checks it.
 #include <cstdint>
+#include <string>
+#include <vector>
 
+#include "../bench/flow.hpp"
 #include "../bench/java_random.hpp"
 #include "check.hpp"
 
@@ -40,4 +43,31 @@ TEST(java_random_matches_java_util_random) {
             CHECK_EQ(got, c.want[i]);
         }
     }
+}
+
+// bench [commands] [seed] and pipeline [commands] [seed]. The count must be a
+// positive whole number that generate() can index with Java's 32 bit nextInt:
+// "18446744073709551615" was taken (generate() then threw std::length_error and
+// both tools aborted with a core dump, as "-5" did before it was refused), and so
+// was "100000000000", a typo with a few zeros too many (std::bad_alloc).
+TEST(bench_args_refuse_a_command_count_the_generator_cannot_run) {
+    auto parse = [](std::vector<std::string> args, std::size_t& n, std::int64_t& seed) {
+        args.insert(args.begin(), "bench");
+        std::vector<char*> argv;
+        for (std::string& a : args) argv.push_back(a.data());
+        return me::bench::parse_args(static_cast<int>(argv.size()), argv.data(), n, seed);
+    };
+    std::size_t n = 0;
+    std::int64_t seed = 0;
+    CHECK(parse({}, n, seed).empty());
+    CHECK_EQ(n, std::size_t{2'000'000});
+    CHECK_EQ(seed, std::int64_t{42});
+    CHECK(parse({"2147483647", "-5"}, n, seed).empty());  // the largest count, and any 64 bit seed
+    CHECK_EQ(n, std::size_t{2'147'483'647});
+    CHECK_EQ(seed, std::int64_t{-5});
+    for (const char* bad : {"0", "-5", "2M", "", "2147483648", "100000000000", "18446744073709551615",
+                            "18446744073709551616"})
+        CHECK(!parse({bad}, n, seed).empty());
+    CHECK(!parse({"1000", "4x2"}, n, seed).empty());
+    CHECK(!parse({"1000", "42", "7"}, n, seed).empty());
 }
