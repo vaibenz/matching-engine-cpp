@@ -757,3 +757,44 @@ TEST(itch_batched_replay_matches_message_by_message) {
     }
     CHECK(same);
 }
+
+// before() is how an observer acts on the book as it was just before a message
+// changes it: the backtest applies a quote change that has reached the exchange
+// there. It must come once for every message that changes a book, an F (an add
+// with attribution) as much as an A, and for nothing else. No test looked at
+// when it was called, so leaving out the F, which would hold a quote change back
+// until the stock's next message on a day of attributed adds, passed them all,
+// as did calling it for a system event or a directory message.
+TEST(itch_builder_calls_before_for_every_book_message_and_only_those) {
+    struct Before {
+        std::vector<std::string>* log;
+        void before(std::uint64_t ts, const StockBook& b) {
+            log->push_back(std::to_string(ts) + " " + b.name() + " asks " + std::to_string(b.asks.size()));
+        }
+        void on_add(std::uint64_t, const StockBook&, const BookOrder&) {}
+        void on_execute(std::uint64_t, const StockBook&, const BookOrder&, std::uint32_t, std::uint32_t,
+                        std::uint32_t) {}
+        void on_reduce(std::uint64_t, const StockBook&, const BookOrder&, std::uint32_t, std::uint32_t) {}
+        void on_replace(std::uint64_t, const StockBook&, const BookOrder&, const BookOrder&) {}
+        void on_hidden_trade(std::uint64_t, const StockBook&, char, std::uint32_t, std::uint32_t) {}
+    };
+    std::vector<std::string> log;
+    Writer w;
+    BookBuilder<Before> b(Before{&log});
+    w.system_event(1, 'O');
+    w.stock_directory(2, 7, "AAPL");
+    w.add(3, 7, 1001, 'B', 300, "AAPL", 1'234'500);
+    w.add(4, 7, 1002, 'S', 200, "AAPL", 1'235'000, true);  // an F: the ask is not there yet when before() runs
+    w.executed(5, 7, 1001, 100, 9);
+    w.executed_with_price(6, 7, 1002, 50, 10, 1'234'900);
+    w.cancel(7, 7, 1001, 20);
+    w.replace(8, 7, 1002, 1003, 100, 1'236'000);
+    w.remove(9, 7, 1001);
+    w.hidden_trade(10, 7, 'S', 77, "AAPL", 1'234'700, 11);
+    w.system_event(11, 'C');
+    Framer::each(w.buffer().data(), w.buffer().size(), [&](const Message& m) { b.on(m); });
+    const std::vector<std::string> want = {"3 AAPL asks 0", "4 AAPL asks 0", "5 AAPL asks 1", "6 AAPL asks 1",
+                                           "7 AAPL asks 1", "8 AAPL asks 1", "9 AAPL asks 1", "10 AAPL asks 1"};
+    CHECK_EQ(log.size(), want.size());
+    for (std::size_t i = 0; i < want.size() && i < log.size(); ++i) CHECK(log[i] == want[i]);
+}
