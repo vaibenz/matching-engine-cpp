@@ -53,3 +53,35 @@ TEST(id_map_zero_expected_size) {
     CHECK_EQ(m.find(50), me::kNil);
     CHECK_EQ(m.size(), 99u);
 }
+
+// The test above lets the table grow to thousands of slots, so a cluster that
+// runs off the end of the table and on from slot 0 is rare in it, and the
+// backward shift that erase does across that wrap was never checked: comparing
+// home <= hole instead of the probe distances passed every test, and it leaves
+// an entry whose home is near the end beyond a hole its probe stops at, so a
+// resting order could no longer be found to cancel. Here the table stays at
+// eight slots (never more than four live keys, so it never grows) and every key
+// is looked up after every step, so clusters wrap the end constantly.
+TEST(id_map_erase_across_the_end_of_a_small_table) {
+    std::mt19937_64 rng(11);
+    IdMap m(4);
+    std::unordered_map<std::uint64_t, std::uint32_t> ref;
+    std::uint64_t bad = 0;
+    for (int i = 0; i < 200'000; ++i) {
+        const std::uint64_t k = rng() % 64;
+        if (ref.count(k)) {
+            if (!m.erase(k)) ++bad;
+            ref.erase(k);
+        } else if (ref.size() < 4) {
+            const auto v = static_cast<std::uint32_t>(i);
+            m.insert(k, v);
+            ref[k] = v;
+        }
+        for (std::uint64_t key = 0; key < 64; ++key) {
+            auto it = ref.find(key);
+            if (m.find(key) != (it == ref.end() ? me::kNil : it->second)) ++bad;
+        }
+        if (m.size() != ref.size()) ++bad;
+    }
+    CHECK_EQ(bad, 0u);
+}
