@@ -903,6 +903,41 @@ TEST(backtest_a_stock_not_asked_for_is_not_quoted_and_does_not_touch_our_quotes)
     CHECK_EQ(h.st().quote_updates, updates);
 }
 
+// A stock is matched to --symbols by the name its directory (R) message gives it.
+// Every other feed here listed the stock before its first order, so nothing
+// checked what happens to orders that come first: the book has no name yet, and
+// if that blank name were looked up in --symbols and found missing, the stock
+// would be filed as not asked for and never quoted, even once its R arrived. It
+// must stay undecided until the name is known, then be quoted like any other.
+TEST(backtest_a_stock_listed_after_its_first_orders_is_still_quoted) {
+    Writer w;
+    BookBuilder<MarketMaker> b(MarketMaker(config(), {"TEST"}));
+    auto run = [&] {
+        Framer::each(w.buffer().data(), w.buffer().size(), [&](const Message& m) { b.on(m); });
+        w.clear();
+    };
+    std::uint64_t t = kOpen;
+    w.add(t, 1, 1, 'B', 100, "TEST", 100'000);
+    w.add(t + 1, 1, 2, 'S', 100, "TEST", 100'500);  // two sided, but the stock has no name yet
+    run();
+    CHECK(b.observer().states().empty());
+
+    w.stock_directory(t + 2, 1, "TEST");
+    w.add(t + 3, 1, 3, 'B', 100, "TEST", 99'900);        // first change after the name is known: quote
+    w.add(t + 100 * us, 1, 4, 'S', 100, "TEST", 100'600);  // our quotes are live by now
+    run();
+    const auto& states = b.observer().states();
+    CHECK(states.size() == 1 && states[0].symbol == "TEST");
+    CHECK(b.observer().not_seen().empty());
+    if (states.size() == 1) {
+        CHECK(states[0].bid.live);
+        CHECK_EQ(states[0].bid.price, 100'000u);
+        CHECK_EQ(states[0].bid.ahead, 100u);
+        CHECK(states[0].ask.live);
+        CHECK_EQ(states[0].ask.price, 100'500u);
+    }
+}
+
 // "AAPL, MSFT" used to ask for " MSFT", which no stock is called, so the day was
 // replayed and the row was simply missing. Spaces around a name now go, and a
 // name that still cannot match a stock is refused before anything is read.
