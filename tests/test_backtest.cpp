@@ -636,6 +636,28 @@ TEST(backtest_round_trip_pnl_is_the_spread_plus_the_rebate_on_every_share) {
     CHECK(std::fabs(s.net_pnl - 5.40) < 1e-9);
 }
 
+// Open inventory is marked at the mid, which is half a price unit when bid + ask
+// is odd, as it is for a sub dollar stock quoted in hundredths of a cent. We buy
+// 100 at 0.5001 with the ask at 0.5004: marked at 0.50025 the position is worth
+// $0.015 more than it cost. Halving bid + ask as an integer marked it at 0.5002.
+TEST(backtest_open_inventory_is_marked_at_the_exact_mid) {
+    Harness h(config());
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'B', 100, "TEST", 5'001);
+    h.w.add(t + 1, 1, 2, 'S', 100, "TEST", 5'004);
+    h.w.add(t + 50 * us, 1, 3, 'B', 100, "TEST", 5'001);  // behind us
+    h.run();
+    CHECK(h.st().bid.live);
+    h.w.executed(t + 100 * us, 1, 1, 100, 1);
+    h.w.executed(t + 101 * us, 1, 3, 100, 2);  // reaches the order behind us: we bought 100 at 0.5001
+    h.run();
+    CHECK_EQ(h.st().inventory, 100);
+    CHECK_EQ(h.st().last_mid2, 10'005u);
+    const auto s = h.b.observer().summary(h.st());
+    CHECK(std::fabs(s.spread_pnl - 0.015) < 1e-9);
+    CHECK(std::fabs(s.net_pnl - 0.015) < 1e-9);
+}
+
 // A sale is adverse when the price then rises: we sold 100 at 10.02 and the mid
 // moves to 10.06, so the markout is 4 cents a share against us, and the short
 // position marked at that mid shows the same $4 loss.
