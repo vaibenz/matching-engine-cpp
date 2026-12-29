@@ -357,6 +357,43 @@ TEST(itch_builder_peak_orders_counts_only_orders_resting_at_once) {
     CHECK_EQ(b.stats().peak_orders, 4u);
 }
 
+// The slab holds a slot for every order live at once, not every order of the day: a
+// delete, a full execution, a cancel down to nothing and the old half of a replace
+// all hand their slot back for the next add. A day has hundreds of millions of adds
+// but under two million live at peak, so a slab that only grew would need far more
+// memory and soon run out of 32 bit indices. A reused slot must also come back with
+// no stale links into the queue it was in.
+TEST(itch_builder_reuses_the_slots_of_finished_orders) {
+    Writer w;
+    BookBuilder<> b;
+    std::uint64_t t = 1, ref = 1;
+    w.add(t++, 1, ref++, 'B', 100, "X", 10'000);  // stays all along, so the queue at 10.00 has a head to link to
+    for (int i = 0; i < 1'000; ++i) {
+        const std::uint64_t a = ref++, c = ref++;
+        w.add(t++, 1, a, 'B', 100, "X", 10'000);
+        w.add(t++, 1, c, 'S', 100, "X", 10'100);
+        switch (i % 4) {
+            case 0: w.remove(t++, 1, a); break;
+            case 1: w.executed(t++, 1, a, 100, static_cast<std::uint64_t>(i)); break;
+            case 2: w.cancel(t++, 1, a, 100); break;
+            default: {
+                const std::uint64_t r = ref++;
+                w.replace(t++, 1, a, r, 50, 9'900);
+                w.remove(t++, 1, r);
+            }
+        }
+        w.remove(t++, 1, c);
+    }
+    w.add(t++, 1, ref, 'B', 70, "X", 10'000);
+    feed(b, w);
+    CHECK_EQ(b.stats().peak_orders, 3u);
+    CHECK_EQ(b.live_orders(), 2u);
+    CHECK_EQ(b.order_slots(), 3u);
+    CHECK((b.queue(1, 'B', 10'000) == std::vector<std::uint64_t>{1, ref}));
+    CHECK(b.book(1).asks.empty());
+    CHECK(b.book(1).bids.find(9'900) == nullptr);
+}
+
 // A delete used to be passed down as a cancel of UINT32_MAX shares, so a real X
 // for 4,294,967,295 shares was taken for a delete and never counted as an
 // overfill, however few shares the order had. It still removes the whole order.

@@ -304,6 +304,9 @@ public:
     const std::vector<StockBook>& books() const { return books_; }
     const BuilderStats& stats() const { return stats_; }
     std::size_t live_orders() const { return ids_.size(); }
+    // Slots in the order slab: the most orders that were ever live at once, since a finished order's
+    // slot goes on a free list and the next add takes it, so a day of adds does not grow it by one each.
+    std::size_t order_slots() const { return orders_.size(); }
     Observer& observer() { return obs_; }
 
     const BookOrder* order(std::uint64_t ref) const {
