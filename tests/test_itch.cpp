@@ -163,6 +163,50 @@ TEST(itch_rejects_wrong_length_for_type) {
     CHECK(threw);
 }
 
+// Every message type in the ITCH 5.0 specification, at the length the specification gives it,
+// written out here rather than read from kLength. The writer only produces S, R, A, F, E, C, X, D,
+// U and P, so a wrong entry for any other type passed every test, yet the framer throws on the
+// first such message of a real day (every day has NOII and cross messages), ending the
+// replay. Each type must frame at its length and be refused one byte either side of it.
+TEST(itch_framer_takes_every_spec_message_type_at_its_spec_length) {
+    const std::vector<std::pair<char, std::uint16_t>> spec = {
+        {'S', 12}, {'R', 39}, {'H', 25}, {'Y', 20}, {'L', 26}, {'V', 35}, {'W', 12}, {'K', 28},
+        {'J', 35}, {'h', 21}, {'A', 36}, {'F', 40}, {'E', 31}, {'C', 36}, {'X', 23}, {'D', 19},
+        {'U', 35}, {'P', 44}, {'Q', 40}, {'B', 19}, {'I', 50}, {'N', 20}, {'O', 48}};
+    auto message = [](char type, std::uint16_t len) {
+        std::vector<std::uint8_t> m(2 + len, 0);
+        put16(m.data(), len);
+        m[2] = static_cast<std::uint8_t>(type);
+        put48(m.data() + 2 + 5, 77);  // timestamp
+        return m;
+    };
+    for (auto [type, len] : spec) {
+        const auto m = message(type, len);
+        int n = 0;
+        std::uint64_t ts = 0;
+        std::size_t used = 0;
+        try {
+            used = Framer::each(m.data(), m.size(), [&](const Message& msg) { ++n, ts = msg.timestamp(); });
+        } catch (const std::runtime_error&) {
+            std::printf("  type %c refused at its spec length %u\n", type, static_cast<unsigned>(len));
+        }
+        CHECK_EQ(used, m.size());
+        CHECK_EQ(n, 1);
+        CHECK_EQ(ts, 77u);
+        for (std::uint16_t off : {static_cast<std::uint16_t>(len - 1), static_cast<std::uint16_t>(len + 1)}) {
+            const auto bad = message(type, off);
+            bool threw = false;
+            try {
+                Framer::each(bad.data(), bad.size(), [](const Message&) {});
+            } catch (const std::runtime_error&) {
+                threw = true;
+            }
+            if (!threw) std::printf("  type %c taken at %u bytes\n", type, static_cast<unsigned>(off));
+            CHECK(threw);
+        }
+    }
+}
+
 TEST(itch_rejects_a_message_shorter_than_the_common_header) {
     // Every ITCH 5.0 message starts with type, locate, tracking number and timestamp: 11 bytes. A type the
     // table does not know is passed through for forward compatibility, but not one too short to hold that
