@@ -128,6 +128,36 @@ TEST(backtest_the_order_that_joined_just_before_us_is_ahead_of_us) {
     CHECK_EQ(h.st().inventory, 40);
 }
 
+// An execution that reports more shares than its order had (an overfill, which the
+// builder counts as a feed anomaly) traded only what was resting, so only that
+// leaves the queue ahead of us. The builder hands the observer the shares it
+// actually took; no test fed the backtest an overfill, so handing on the reported
+// count instead passed them all, and here it emptied the queue ahead of us while
+// order 2's 200 shares were still in front, so a trade with order 4, behind us,
+// filled us for 60 shares the aggressor never reached us with.
+TEST(backtest_an_overfilled_execution_moves_us_up_only_by_the_shares_resting) {
+    Harness h(config());
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'B', 100, "TEST", 100'000);
+    h.w.add(t + 1, 1, 2, 'B', 200, "TEST", 100'000);
+    h.w.add(t + 2, 1, 3, 'S', 100, "TEST", 100'500);          // two sided: we decide to quote
+    h.w.add(t + 100 * us, 1, 4, 'B', 100, "TEST", 100'000);   // our bid is live by now: this one is behind us
+    h.run();
+    CHECK(h.st().bid.live);
+    CHECK_EQ(h.st().bid.ahead, 300u);
+
+    h.w.executed(t + 200 * us, 1, 1, 500, 1);  // 500 reported, only order 1's 100 were resting
+    h.run();
+    CHECK_EQ(h.b.stats().overfill, 1u);
+    CHECK_EQ(h.st().bid.ahead, 200u);          // order 2 is still ahead of us
+
+    h.w.executed(t + 300 * us, 1, 4, 60, 2);   // order 4 trading first uses up queue ahead of us, it does not reach us
+    h.run();
+    CHECK_EQ(h.st().inventory, 0);
+    CHECK(h.st().fills.empty());
+    CHECK_EQ(h.st().bid.ahead, 140u);
+}
+
 // A quote filled in full is gone from the exchange, so the strategy must post a
 // new lot at the same touch, at the back of the queue. Every fill test either left
 // the quote partly filled or ended there, so a fill that never marked a fully
