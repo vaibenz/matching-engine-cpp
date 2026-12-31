@@ -248,7 +248,9 @@ public:
             case 'A':
             case 'F': add(m.timestamp(), m.locate(), m.add_ref(), m.add_side(), m.add_price(), m.add_shares()); break;
             case 'E': execute(m.timestamp(), m.locate(), m.ref(), m.exec_shares(), 0, false); break;
-            case 'C': execute(m.timestamp(), m.locate(), m.ref(), m.exec_shares(), m.exec_price(), true); break;
+            case 'C':
+                execute(m.timestamp(), m.locate(), m.ref(), m.exec_shares(), m.exec_price(), true, m.printable() != 'N');
+                break;
             case 'X': reduce(m.timestamp(), m.locate(), m.ref(), m.cancel_shares(), false); break;
             case 'D': reduce(m.timestamp(), m.locate(), m.ref(), UINT32_MAX, true); break;
             case 'U': replace(m); break;
@@ -429,8 +431,12 @@ private:
         release(i);
     }
 
+    // A C marked non printable still takes the shares off the order, but they are left out of the stock's
+    // traded shares and notional, as the ITCH 5.0 specification says of volume. Such executions come from a
+    // cross, where the buy and the sell orders both rest and each gets its own C for the same shares, so
+    // counting them reported every share of the opening and closing crosses twice.
     void execute(std::uint64_t ts, std::uint16_t locate, std::uint64_t ref, std::uint32_t shares, std::uint32_t price,
-                 bool with_price) {
+                 bool with_price, bool printable = true) {
         const std::uint32_t i = find_order(locate, ref);
         if (i == kNone) return;
         if (shares == 0) {  // nothing traded: an observer must not read it as a trade, let alone a sweep
@@ -442,8 +448,10 @@ private:
         if (shares > orders_[i].shares) ++stats_.overfill;
         const std::uint32_t px = with_price ? price : orders_[i].price;
         const std::uint32_t done = take(i, shares, b);
-        b.executed_shares += done;
-        b.executed_notional += static_cast<std::uint64_t>(done) * px;
+        if (printable) {
+            b.executed_shares += done;
+            b.executed_notional += static_cast<std::uint64_t>(done) * px;
+        }
         const BookOrder snapshot = orders_[i];
         finish(i);
         obs_.on_execute(ts, b, snapshot, done, px, snapshot.shares);

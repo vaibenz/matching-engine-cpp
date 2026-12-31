@@ -74,7 +74,7 @@ The busiest books that day:
 | AMD | 1,999,543 | 32,017,288 | 22.26 |
 | AAPL | 1,791,263 | 9,820,785 | 163.26 |
 
-The messages column was measured when a replace (U) counted as two messages of its stock, one for the order it removes and one for the order it adds. It now counts once, so a rerun prints lower counts for these stocks; the 368,366,634 total always counted each message once.
+The messages column was measured when a replace (U) counted as two messages of its stock, one for the order it removes and one for the order it adds. It now counts once, so a rerun prints lower counts for these stocks; the 368,366,634 total always counted each message once. Likewise, shares traded and VWAP were measured when an execution marked non printable counted too. Those come from the opening and closing crosses, where the buy and the sell orders each get an execution for the same shares, and the ITCH specification says to leave them out of volume, which the replay now does, so a rerun prints fewer shares traded for these stocks.
 
 ### How it's tested
 

@@ -54,12 +54,12 @@ public:
     }
 
     void executed_with_price(std::uint64_t ts, std::uint16_t locate, std::uint64_t ref, std::uint32_t shares,
-                             std::uint64_t match, std::uint32_t price) {
+                             std::uint64_t match, std::uint32_t price, char printable = 'Y') {
         std::uint8_t* p = start('C', locate, ts);
         put64(p + 11, ref);
         put32(p + 19, shares);
         put64(p + 23, match);
-        p[31] = 'Y';
+        p[31] = static_cast<std::uint8_t>(printable);
         put32(p + 32, price);
     }
 

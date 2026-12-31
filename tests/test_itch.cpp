@@ -567,6 +567,29 @@ TEST(itch_builder_passes_a_hidden_trade_on_and_skips_one_for_zero_shares) {
     CHECK_EQ(b.stats().by_type['P'], 2u);
 }
 
+// A non printable C (an execution in a cross, where the buy and the sell orders
+// both rest and both get a C for the same shares) still empties the orders but
+// is not volume, as the ITCH 5.0 specification says. Counted, the 200 shares
+// crossed here showed as 400 traded, and they dragged the VWAP to the cross.
+TEST(itch_builder_leaves_non_printable_executions_out_of_traded_shares) {
+    Writer w;
+    BookBuilder<> b;
+    w.add(1, 1, 1, 'B', 300, "X", 100'000);
+    w.add(2, 1, 2, 'S', 200, "X", 100'000);
+    w.executed(3, 1, 1, 100, 1);                                  // continuous trading: one E for 100
+    w.executed_with_price(4, 1, 1, 200, 2, 99'000, 'N');          // the cross, buy side
+    w.executed_with_price(5, 1, 2, 200, 2, 99'000, 'N');          // the cross, sell side
+    feed(b, w);
+    const StockBook& s = b.book(1);
+    CHECK(s.bids.empty());
+    CHECK(s.asks.empty());
+    CHECK_EQ(b.live_orders(), 0u);
+    CHECK_EQ(s.messages, 5u);
+    CHECK_EQ(s.executed_shares, 100u);
+    CHECK_EQ(s.executed_notional, 100u * 100'000);
+    CHECK_EQ(b.stats().overfill, 0u);
+}
+
 // Price 0 is what best_bid() and best_ask() return for an empty side. An ask
 // added at 0 used to become the best ask, so best_ask() said "no asks" while
 // the side held an order, and a bid at 0 behind real bids was a level nobody
