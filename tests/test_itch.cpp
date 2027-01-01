@@ -454,6 +454,32 @@ TEST(itch_builder_counts_a_cancel_of_every_32_bit_share_as_an_overfill) {
     CHECK(b.book(1).asks.empty());
 }
 
+// An X for exactly the shares an order has left is a full cancel by another name, which a feed may send
+// instead of a D: the order goes and nothing is wrong with the feed. Only an X for more than is left is an
+// overfill. The differential test never reaches the boundary, since the engine's feed sends X only for a
+// cut that leaves shares behind, and every hand written X was either a partial cancel or an overfill: with
+// the check counting an X of exactly the remainder as an overfill, every test still passed, while such a
+// clean full cancel made --strict fail a good day.
+TEST(itch_builder_counts_a_cancel_of_exactly_what_is_left_as_no_overfill) {
+    Writer w;
+    BookBuilder<> b;
+    w.add(1, 1, 5, 'B', 300, "X", 10'000);
+    w.add(2, 1, 6, 'B', 300, "X", 10'000);
+    w.cancel(3, 1, 5, 100);  // 200 left
+    w.cancel(4, 1, 5, 200);  // exactly the 200 left: the order is gone, the feed is fine
+    feed(b, w);
+    CHECK_EQ(b.stats().overfill, 0u);
+    CHECK_EQ(b.live_orders(), 1u);
+    CHECK_EQ(b.book(1).bids.best().total, 300u);
+    CHECK_EQ(b.book(1).bids.best().count, 1u);
+
+    w.cancel(5, 1, 6, 301);  // one share more than is left
+    feed(b, w);
+    CHECK_EQ(b.stats().overfill, 1u);
+    CHECK_EQ(b.live_orders(), 0u);
+    CHECK(b.book(1).bids.empty());
+}
+
 // ITCH sides are 'B' or 'S'. Anything else used to be read as an ask, so a
 // corrupt byte put a phantom order on the wrong side of the book, where it
 // could set the best ask and lock or cross it.
