@@ -253,3 +253,57 @@ TEST(file_reader_reports_a_path_it_cannot_read_and_closes_it) {
         CHECK_EQ(next_free_fd(), free_before);
     }
 }
+
+namespace {
+
+// One gzip member, stored rather than compressed (deflate level 0) so its size follows from its input,
+// with an optional FEXTRA field of extra_len bytes in its header to bring it to an exact length.
+std::vector<std::uint8_t> gzip_stored(const std::vector<std::uint8_t>& bytes, unsigned extra_len) {
+    z_stream z{};
+    if (deflateInit2(&z, 0, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK) throw std::runtime_error("zlib");
+    std::vector<Bytef> extra(extra_len, 'x');
+    gz_header h{};
+    h.extra = extra.data();
+    h.extra_len = extra_len;
+    h.os = 3;
+    if (extra_len) deflateSetHeader(&z, &h);
+    std::vector<std::uint8_t> out(deflateBound(&z, static_cast<uLong>(bytes.size())) + extra_len + 64);
+    z.next_in = const_cast<Bytef*>(bytes.data());
+    z.avail_in = static_cast<uInt>(bytes.size());
+    z.next_out = out.data();
+    z.avail_out = static_cast<uInt>(out.size());
+    const int r = deflate(&z, Z_FINISH);
+    out.resize(z.total_out);
+    deflateEnd(&z);
+    if (r != Z_STREAM_END) throw std::runtime_error("zlib");
+    return out;
+}
+
+}  // namespace
+
+// Between gzip members the reader looks for the next member's two magic bytes, and may see only the
+// first: the reader takes the file 1 MiB at a time, so a member can start on the last byte of a read.
+// Then the second byte is not in the buffer yet and must not be looked at. Read, it is one byte past
+// the end of the buffer, and unless it happened to be 0x8b a well formed file was refused as having
+// junk after its first member. Here the second member's 0x1f is byte 1,048,575, the last of the first read.
+TEST(file_reader_reads_a_gzip_member_that_starts_on_the_last_byte_of_a_read) {
+    constexpr std::size_t kRead = 1 << 20;  // detail::Input's buffer
+    const std::uint64_t n = 27'000, m = 500;
+    const auto first = session(n), second = session(m);
+    const std::size_t plain = gzip_stored(first, 0).size();
+    CHECK(plain + 2 < kRead && kRead - 1 - plain - 2 <= 65535);
+    auto bytes = gzip_stored(first, static_cast<unsigned>(kRead - 1 - plain - 2));  // FEXTRA costs 2 + its length
+    CHECK_EQ(bytes.size(), kRead - 1);
+    const auto tail = gzip_stored(second, 0);
+    bytes.insert(bytes.end(), tail.begin(), tail.end());
+    CHECK(bytes[kRead - 1] == 0x1f && bytes[kRead] == 0x8b);
+
+    std::string gz = temp_path("straddle.itch.gz");
+    write_raw(gz, bytes);
+    Read r = read_both_ways(gz);
+    CHECK(!r.threw);
+    CHECK_EQ(r.messages, n + 1 + m + 1);
+    CHECK_EQ(r.batched, n + 1 + m + 1);
+    CHECK_EQ(r.refs, n * (n + 1) / 2 + m * (m + 1) / 2);
+    std::remove(gz.c_str());
+}
