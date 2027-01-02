@@ -336,6 +336,35 @@ TEST(backtest_latency_means_early_trades_miss_us) {
     CHECK(!h.st().bid.live);
 }
 
+// A change reaches the exchange at decision + latency, and a message stamped that
+// same nanosecond already finds it there: an order added then joins behind our
+// bid. Every other feed put the next message well before or after the landing
+// time, so applying only changes due strictly before the message passed them
+// all. The bid then went live one message late, behind order 3, and the trade
+// with order 3 after order 1 had gone did not fill it.
+TEST(backtest_a_change_is_in_for_a_message_at_the_nanosecond_it_lands) {
+    Harness h(config());  // 10 us latency
+    std::uint64_t t = kOpen;
+    h.w.add(t, 1, 1, 'B', 100, "TEST", 100'000);
+    h.w.add(t + 1, 1, 2, 'S', 100, "TEST", 100'500);           // two sided: we decide to quote, in at t + 1 + 10 us
+    h.w.add(t + 1 + 10 * us, 1, 3, 'B', 100, "TEST", 100'000); // the nanosecond our bid lands: behind us
+    h.run();
+    auto& bid = h.st().bid;
+    CHECK(bid.live);
+    CHECK(!bid.pending());
+    CHECK_EQ(bid.price, 100'000u);
+    CHECK_EQ(bid.ahead, 100u);
+    CHECK(h.st().ask.live);
+    CHECK_EQ(h.st().ask.price, 100'500u);
+
+    h.w.executed(t + 50 * us, 1, 1, 100, 1);  // the only order ahead of us trades
+    h.w.executed(t + 60 * us, 1, 3, 30, 2);   // and one behind us: it would have reached us first
+    h.run();
+    CHECK_EQ(h.st().inventory, 30);
+    CHECK_EQ(h.st().fills.size(), 1u);
+    if (!h.st().fills.empty()) CHECK_EQ(h.st().fills[0].price, 100'000u);
+}
+
 // A pull already on its way reaches the exchange on time, whatever we decide
 // after it. The ask goes away, so the bid is pulled (effective at 300 us); 50 us
 // later the ask is back and we decide to bid again (effective at 350 us). That
